@@ -35,6 +35,12 @@ final class Dashboard extends EventScreen {
         }
     }
 
+    private static final int LIST_ROWS_TOP = 55;
+    private static final int RANKING_ROWS_TOP = 54;
+    private static final int ADMIN_ROWS_TOP = 46;
+    private static final int ADMIN_VIEW_TOP = 25;
+    private static final int SIMPLE_ROWS_TOP = 8;
+
     private static final String[] FILTERS = {"ALL", "AVAILABLE", "COMPLETED", "TEAM", "INDIVIDUAL",
             "SCHEDULED", "FINISHED"};
     private Tab tab;
@@ -214,11 +220,15 @@ final class Dashboard extends EventScreen {
     }
 
     private int pageSize() {
-        int rowStart = tab == Tab.TOP ? 50 : tab == Tab.LIST ? 51 : tab == Tab.ADMIN ?
-                (adminView == null ? 46 : 25) : 8;
-        return Math.max(1, Math.min(20, Math.floorDiv(contentEnd - contentTop - rowStart - 13, 22) + 1));
+        int rowStart = tab == Tab.TOP ? RANKING_ROWS_TOP : tab == Tab.LIST ? LIST_ROWS_TOP
+                : tab == Tab.ADMIN ? (adminView == null ? ADMIN_ROWS_TOP : ADMIN_VIEW_TOP) : SIMPLE_ROWS_TOP;
+        int available = rowBottom() - contentTop - rowStart - rowHeight();
+        return Math.max(1, Math.min(20, Math.floorDiv(available, rowStep()) + 1));
     }
 
+    private int rowBottom() {
+        return contentEnd + 7;
+    }
     private void listLayout() {
         int fieldWidth = (inner - 12) / 2;
         caption(tr("search"), leftContent(), contentTop + 1, fieldWidth, MUTED);
@@ -226,17 +236,17 @@ final class Dashboard extends EventScreen {
         primary = input(search, leftContent(), contentTop + 12, fieldWidth, 100);
         secondary = input(category, leftContent() + fieldWidth + 10, contentTop + 12, fieldWidth, 48);
         int half = (inner - 4) / 2;
-        button(tr("filter", label(FILTERS[filter])), leftContent(), contentTop + 29, half, () -> {
+        button(tr("filter", label(FILTERS[filter])), leftContent(), contentTop + 32, half, () -> {
             remember();
             filter = (filter + 1) % FILTERS.length;
             page = 0;
             rebuild();
             refresh();
         });
-        button(tr("apply"), leftContent() + half + 4, contentTop + 29, half, this::applyFields);
-        int y = contentTop + 51;
+        button(tr("apply"), leftContent() + half + 4, contentTop + 32, half, this::applyFields);
+        int y = contentTop + LIST_ROWS_TOP;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 20 > contentEnd + 8) break;
+            if (y + rowHeight() > rowBottom()) break;
             JsonObject item = object(entry);
             String id = text(item, "id", "");
             String title = text(item, "title", id);
@@ -246,7 +256,7 @@ final class Dashboard extends EventScreen {
                     name(text(item, "status", "")), number(item, "occupied", 0) + "/" + (places == 0 ? "∞" : places),
                     preview(item), timeRemaining(number(item, "endsAt", 0)));
             row(title, subtitle, text(item, "icon", ""), y, () -> openChallenge(id));
-            y += 22;
+            y += rowStep();
         }
         emptyIfNeeded(y);
         pagination();
@@ -331,7 +341,7 @@ final class Dashboard extends EventScreen {
         if (choose) button(tr("choose_team"), leftContent() + cell + 4, bottom - 36, cell,
                 () -> chooseTeam(array(detail, "choices")));
         boolean ready = flag(detail, "eligible", false) && (!choose || !selectedTeam.isEmpty());
-        accent(button(tr("submit"), right - 10 - cell, bottom - 36, cell,
+        accent(button(tr("submit"), rightContent() - cell, bottom - 36, cell,
                 ready ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
     }
 
@@ -431,18 +441,18 @@ final class Dashboard extends EventScreen {
         primary = input(rankingId, leftContent(), contentTop + 11, half, 48);
         secondary = input(rankingPeriod, leftContent() + half + 8, contentTop + 11, half, 80);
         int cell = (inner - 9) / 4;
-        button(name(rankingScope), leftContent(), contentTop + 28, cell, () -> {
+        button(name(rankingScope), leftContent(), contentTop + 31, cell, () -> {
             rankingScope = "PLAYER".equals(rankingScope) ? "TEAM" : "PLAYER";
             applyFields();
         });
-        button(name(rankingMetric), leftContent() + cell + 3, contentTop + 28, cell, () -> {
+        button(name(rankingMetric), leftContent() + cell + 3, contentTop + 31, cell, () -> {
             rankingMetric = "COUNT".equals(rankingMetric) ? "POINTS" : "COUNT";
             applyFields();
         });
-        button(tr("select_period"), leftContent() + (cell + 3) * 2, contentTop + 28, cell,
+        button(tr("select_period"), leftContent() + (cell + 3) * 2, contentTop + 31, cell,
                 array(data, "periods").size() > 0 ? this::choosePeriod : null);
-        button(tr("apply"), leftContent() + (cell + 3) * 3, contentTop + 28, cell, this::applyFields);
-        resultRows(contentTop + 50);
+        button(tr("apply"), leftContent() + (cell + 3) * 3, contentTop + 31, cell, this::applyFields);
+        resultRows(contentTop + RANKING_ROWS_TOP);
         pagination();
     }
 
@@ -456,20 +466,20 @@ final class Dashboard extends EventScreen {
     }
 
     private void historyLayout() {
-        resultRows(contentTop + 8);
+        resultRows(contentTop + SIMPLE_ROWS_TOP);
         pagination();
     }
 
     private void resultRows(int y) {
         for (JsonElement entry : array(data, "items")) {
-            if (y + 20 > contentEnd + 7) break;
+            if (y + rowHeight() > rowBottom()) break;
             JsonObject row = object(entry);
             JsonObject team = object(row, "team");
             String title = tr("ranking_row", number(row, "place", 0), text(row, "title", text(row, "name", text(row, "id", ""))));
             String subtitle = join(text(row, "submitter", ""), text(team, "name", ""), date(number(row, "at", 0)),
                     text(row, "count", ""), tr("points", number(row, "points", 0)));
             row(title, subtitle, "", y, () -> readResult(row));
-            y += 22;
+            y += rowStep();
         }
         emptyIfNeeded(y);
     }
@@ -527,9 +537,9 @@ final class Dashboard extends EventScreen {
     }
 
     private void rewardsLayout() {
-        int y = contentTop + 8;
+        int y = contentTop + SIMPLE_ROWS_TOP;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 20 > contentEnd + 7) break;
+            if (y + rowHeight() > rowBottom()) break;
             JsonObject reward = object(entry);
             long id = number(reward, "id", 0);
             String state = text(reward, "status", "");
@@ -539,7 +549,7 @@ final class Dashboard extends EventScreen {
                     resultText(reason));
             row(title, subtitle, text(reward, "item", ""), y, "PENDING".equals(state) && id > 0
                     ? () -> mutate(Route.CLAIM, withNumber("id", id)) : null);
-            y += 22;
+            y += rowStep();
         }
         emptyIfNeeded(y);
         pagination();
@@ -558,14 +568,14 @@ final class Dashboard extends EventScreen {
                 () -> beginForm(tr("inspect"), new String[]{"player"}, values -> showAdmin(Route.ADMIN_INSPECT, values[0])));
         button(tr("tools"), leftContent() + (third + 3) * 2, contentTop + 23, third,
                 () -> open(new AdminTools(network, this)));
-        int y = contentTop + 46;
+        int y = contentTop + ADMIN_ROWS_TOP;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 20 > contentEnd + 7) break;
+            if (y + rowHeight() > rowBottom()) break;
             JsonObject row = object(entry);
             String id = text(row, "id", "");
             row(text(row, "title", id), join(id, name(text(row, "status", "")), name(text(row, "type", ""))),
                     text(row, "icon", ""), y, () -> open(new ChallengeEditor(network, this, id, false)));
-            y += 22;
+            y += rowStep();
         }
         emptyIfNeeded(y);
         pagination();
@@ -588,29 +598,29 @@ final class Dashboard extends EventScreen {
         refreshPending = true;
     }
     private void adminViewLayout() {
-        int y = contentTop + 25;
+        int y = contentTop + ADMIN_VIEW_TOP;
         button(tr("back"), leftContent(), contentTop + 3, Math.min(95, inner / 2), () -> selectTab(Tab.ADMIN));
         if (adminView == Route.ADMIN_RESULTS || adminView == Route.ADMIN_INSPECT) {
             if (adminView == Route.ADMIN_INSPECT && array(data, "locks").size() > 0) {
-                button(tr("inspect_locks"), right - 10 - inner / 2, contentTop + 3, inner / 2,
+                button(tr("inspect_locks"), rightContent() - inner / 2, contentTop + 3, inner / 2,
                         () -> showLocks());
             }
             resultRows(y);
         } else if (adminView == Route.ADMIN_REWARD_LIST) {
             for (JsonElement entry : array(data, "items")) {
-                if (y + 20 > contentEnd + 7) break;
+                if (y + rowHeight() > rowBottom()) break;
                 JsonObject reward = object(entry);
                 long id = number(reward, "id", 0);
                 String subtitle = join(name(text(reward, "status", "")), text(reward, "eventId", ""),
                         text(reward, "playerName", ""));
                 row("#" + id + "  " + rewardLabel(reward), subtitle, text(reward, "item", ""), y,
                         () -> open(new AdminTools(network, this, id)));
-                y += 22;
+                y += rowStep();
             }
             emptyIfNeeded(y);
         } else {
             for (JsonElement entry : array(data, "items")) {
-                if (y + 20 > contentEnd + 7) break;
+                if (y + rowHeight() > rowBottom()) break;
                 JsonObject row = object(entry);
                 String id = text(row, "operation", text(row, "id", ""));
                 String subtitle = join(name(text(row, "status", text(row, "state", ""))), text(row, "eventId", text(row, "target", "")), text(row, "actor", ""),
@@ -619,7 +629,7 @@ final class Dashboard extends EventScreen {
                 row(title, subtitle, "", y, adminView == Route.ADMIN_OPERATIONS && id.length() == 36 && "REVIEW_REQUIRED".equals(text(row, "status", ""))
                         ? () -> confirmed(Route.ADMIN_RESOLVE, with("operation", id), tr("resolve_confirm"), this::finishMutation)
                         : null);
-                y += 22;
+                y += rowStep();
             }
             emptyIfNeeded(y);
         }
@@ -696,9 +706,9 @@ final class Dashboard extends EventScreen {
     }
 
     private void row(String title, String subtitle, String item, int y, Runnable operation) {
-        int itemSpace = item.isEmpty() ? 0 : 20;
+        int itemSpace = item.isEmpty() ? 0 : 24;
         rowButton(title, subtitle, leftContent() + itemSpace, y, inner - itemSpace, operation);
-        if (!item.isEmpty()) icon(item, 0, leftContent() + 1, y + 1);
+        if (!item.isEmpty()) icon(item, 0, leftContent() + 2, y + (rowHeight() - 16) / 2);
     }
 
     private void emptyIfNeeded(int y) {
@@ -709,7 +719,7 @@ final class Dashboard extends EventScreen {
         int y = bottom - 36;
         int third = (inner - 6) / 3;
         button("‹", leftContent(), y, third, page > 0 ? () -> changePage(-1) : null);
-        caption(tr("page", page + 1), leftContent() + third + 8, y + 6, third - 8, MUTED);
+        caption(tr("page", page + 1), leftContent() + third + 8, y + (18 - textHeight()) / 2, third - 8, MUTED);
         button("›", leftContent() + (third + 3) * 2, y, third, flag(data, "more", false) ? () -> changePage(1) : null);
     }
 
@@ -730,17 +740,17 @@ final class Dashboard extends EventScreen {
     }
 
     private void displayLines(List<String> lines, int top, int end) {
-        int shown = Math.max(1, (end - top) / 11);
+        int shown = Math.max(1, (end - top) / lineHeight());
         offset = Math.min(offset, Math.max(0, lines.size() - shown));
         for (int i = 0; i < shown && offset + i < lines.size(); i++) {
-            caption(lines.get(offset + i), leftContent(), top + i * 11, inner - 4, i == 0 ? ACCENT : INK);
+            caption(lines.get(offset + i), leftContent(), top + i * lineHeight(), inner - 4, i == 0 ? ACCENT : INK);
         }
     }
 
     private void paragraph(List<String> lines, String label, String paragraph) {
         if (paragraph.isEmpty()) return;
         if (!label.isEmpty()) lines.add(label);
-        for (Object line : fontRendererObj.listFormattedStringToWidth(paragraph, inner - 6)) lines.add(line.toString());
+        lines.addAll(wrap(paragraph, inner - 6));
     }
 
     private static void conditions(Iterable<JsonElement> items, List<JsonObject> result) {
