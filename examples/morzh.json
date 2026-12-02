@@ -1,0 +1,43 @@
+{
+  "id": "morzh",
+  "title": "Морж",
+  "description": "Сдайте уникальный сертификат испытания «Морж».",
+  "rules": "Лидер назначает сдающего. В одиночной команде игрок сдаёт сертификат сам. Участие фиксируется за всем составом команды. Приз получает сдающий.",
+  "icon": "teamevents:certificate",
+  "category": "Соревнования",
+  "type": "TEAM",
+  "period": "SINGLE",
+  "openAt": 0,
+  "closeAt": 0,
+  "places": 10,
+  "minimumMembers": 1,
+  "maximumMembers": 128,
+  "allowSolo": true,
+  "minMembershipSeconds": 0,
+  "stableRoster": false,
+  "lockNewMembers": false,
+  "status": "ACTIVE",
+  "visible": true,
+  "priority": 0,
+  "submitter": "LEADER_SELECTED",
+  "recipient": "SUBMITTER",
+  "split": false,
+  "conditions": [
+    {
+      "type": "ITEM",
+      "item": "teamevents:certificate",
+      "count": 1,
+      "metadata": 0,
+      "damage": -1,
+      "nbt": "",
+      "exactNbt": false,
+      "consume": true,
+      "uniqueCertificate": true
+    }
+  ],
+  "rewards": [
+    {"type": "CURRENCY", "first": 1, "last": 2, "amount": 500, "currency": "lims"},
+    {"type": "CURRENCY", "first": 3, "last": 6, "amount": 400, "currency": "lims"},
+    {"type": "CURRENCY", "first": 7, "last": 10, "amount": 300, "currency": "lims"}
+  ]
+}
