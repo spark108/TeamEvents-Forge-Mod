@@ -342,13 +342,20 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void rowButton(String title, String subtitle, int x, int y, int width, Runnable action) {
+        rowButton(title, subtitle, "", x, y, width, action);
+    }
+
+    final void rowButton(String title, String subtitle, String reward, int x, int y, int width, Runnable action) {
         int id = actions.size();
         String shortTitle = clipped(title, width - 14);
-        String shortDetails = clipped(subtitle, width - 14);
+        String shortReward = clipped(reward, (width - 14) / 3);
+        int rewardSpace = shortReward.isEmpty() ? 0 : textWidth(shortReward) + gap();
+        String shortDetails = clipped(subtitle, width - 14 - rewardSpace);
         FlatButton button = new FlatButton(id, x, y, width, shortTitle, shortDetails);
+        button.reward = shortReward;
         addButton(button, action);
-        if (!shortTitle.equals(title) || !shortDetails.equals(subtitle)) {
-            hints.put(id, title + "  •  " + subtitle);
+        if (!shortTitle.equals(title) || !shortDetails.equals(subtitle) || !shortReward.equals(reward)) {
+            hints.put(id, title + "  •  " + subtitle + (reward.isEmpty() ? "" : "  •  " + reward));
         }
     }
 
@@ -708,6 +715,7 @@ abstract class EventScreen extends GuiScreen {
 
     private final class FlatButton extends GuiButton {
         private final String details;
+        private String reward = "";
         private boolean accent;
         private boolean navigation;
         private boolean filledAccent;
@@ -739,9 +747,13 @@ abstract class EventScreen extends GuiScreen {
             if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, ACCENT);
             int centerY = yPosition + (height - textHeight()) / 2;
             if (details != null) {
-                int titleY = details.isEmpty() ? centerY : yPosition + (height - 2 * textHeight() - 1) / 2;
+                int titleY = details.isEmpty() && reward.isEmpty() ? centerY : yPosition + (height - 2 * textHeight() - 1) / 2;
                 fontRendererObj.drawString(displayString, xPosition + 7, titleY, INK);
-                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, titleY + textHeight() + 3, MUTED);
+                int subtitleY = titleY + textHeight() + 3;
+                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, subtitleY, MUTED);
+                if (!reward.isEmpty()) {
+                    fontRendererObj.drawString(reward, xPosition + width - 7 - textWidth(reward), subtitleY, ACCENT);
+                }
             } else {
                 int labelX = xPosition + (width - fontRendererObj.getStringWidth(displayString)) / 2;
                 if (filledAccent && available) {

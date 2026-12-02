@@ -104,9 +104,11 @@ public final class EventStore implements Store {
             case "top":
                 return ranking.top(actor, input);
             case "history":
+                authorize(actor, action);
                 return ranking.history(actor, input);
             case "history.details":
-                return ranking.details(actor, input);
+                authorize(actor, action);
+                return ranking.details(input);
             case "rewards":
                 return rewards.list(actor, input);
             case "player.remember":

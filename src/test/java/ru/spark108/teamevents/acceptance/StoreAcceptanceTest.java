@@ -119,6 +119,39 @@ public final class StoreAcceptanceTest {
     }
 
     @Test
+    public void onlyPublishedOpenChallengesAppearToPlayers() throws Exception {
+        JsonObject open = challenge("open", "INDIVIDUAL", "SINGLE", 1);
+        success(save(admin, open, -1));
+        submit(bob, "open", UUID.randomUUID(), null);
+        for (String status : new String[]{"DRAFT", "PAUSED", "DISABLED"}) {
+            JsonObject inactive = challenge(status.toLowerCase(java.util.Locale.ROOT), "INDIVIDUAL", "SINGLE", 0);
+            inactive.addProperty("status", status);
+            success(save(admin, inactive, -1));
+        }
+        JsonObject upcoming = challenge("upcoming", "INDIVIDUAL", "SINGLE", 0);
+        upcoming.addProperty("openAt", clock.millis() + 60_000);
+        success(save(admin, upcoming, -1));
+        JsonObject finished = challenge("closed", "INDIVIDUAL", "SINGLE", 0);
+        finished.addProperty("closeAt", clock.millis() - 1);
+        success(save(admin, finished, -1));
+        JsonObject hidden = challenge("hidden", "INDIVIDUAL", "SINGLE", 0);
+        hidden.addProperty("visible", false);
+        success(save(admin, hidden, -1));
+
+        JsonArray rows = success(call(alice, "list", new JsonObject())).getAsJsonArray("items");
+        assertEquals(1, rows.size());
+        assertEquals("open", string(rows.get(0).getAsJsonObject(), "id"));
+        assertEquals("FULL", string(success(call(alice, "info", id("open"))), "status"));
+        for (String id : new String[]{"draft", "paused", "disabled", "upcoming", "closed", "hidden"}) {
+            assertEquals("challenge_not_found", string(fail(call(alice, "info", id(id))), "code"));
+            assertEquals("challenge_not_found", string(fail(call(alice, "challenge.standings", id(id))), "code"));
+        }
+        assertEquals(7, success(call(admin, "admin.list", new JsonObject())).getAsJsonArray("items").size());
+        clock.time = clock.time.plusSeconds(60);
+        assertEquals("ACTIVE", string(success(call(alice, "info", id("upcoming"))), "status"));
+    }
+
+    @Test
     public void certificateCannotBeRedeemedByAnotherPlayer() throws Exception {
         JsonObject challenge = challenge("certificate", "INDIVIDUAL", "SINGLE", 0);
         JsonObject condition = challenge.getAsJsonArray("conditions").get(0).getAsJsonObject();

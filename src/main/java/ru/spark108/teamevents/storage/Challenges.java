@@ -40,9 +40,17 @@ final class Challenges {
 
     JsonObject getPublic(Actor actor, String id) throws SQLException {
         JsonObject challenge = get(id);
-        require(challenge.get("visible").getAsBoolean() || actor.admin, "challenge_not_found");
-        require(!"DRAFT".equals(challenge.get("status").getAsString()) || actor.admin, "challenge_not_found");
+        if (!actor.admin) {
+            Instant now = clock.instant();
+            require(visibleToPlayers(challenge, ChallengeRules.period(challenge, now, zone), now.toEpochMilli()),
+                    "challenge_not_found");
+        }
         return challenge;
+    }
+
+    private static boolean visibleToPlayers(JsonObject challenge, Period period, long now) {
+        return challenge.get("visible").getAsBoolean()
+                && "ACTIVE".equals(ChallengeRules.status(challenge, period, now, 0));
     }
 
     JsonObject adminGet(JsonObject input) throws SQLException {
@@ -212,7 +220,9 @@ final class Challenges {
                 if (!admin && "DRAFT".equals(challenge.get("status").getAsString())) continue;
                 if (("TEAM".equals(filter) || "INDIVIDUAL".equals(filter))
                         && !filter.equals(challenge.get("type").getAsString())) continue;
-                listed.add(new Listed(challenge, ChallengeRules.period(challenge, now, zone)));
+                Period period = ChallengeRules.period(challenge, now, zone);
+                if (!actor.admin && !visibleToPlayers(challenge, period, now.toEpochMilli())) continue;
+                listed.add(new Listed(challenge, period));
             }
             loadCurrentProgress(listed, actor.id.toString());
             for (Listed candidate : listed) {

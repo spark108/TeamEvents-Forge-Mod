@@ -223,14 +223,11 @@ final class Ranking {
         return item;
     }
 
-    JsonObject details(Actor actor, JsonObject input) throws SQLException {
+    JsonObject details(JsonObject input) throws SQLException {
         String id = Submissions.operationId(input, "submissionId");
-        String access = actor.admin ? "" : " AND ((c.visible = 1 AND c.deleted = 0 AND s.disqualified = 0)"
-                + " OR EXISTS (SELECT 1 FROM submission_members m WHERE m.submission_id = s.id AND m.player_uuid = ?))";
         String query = "SELECT s.snapshot,s.disqualified FROM submissions s JOIN challenges c ON c.id = s.challenge_id"
-                + " WHERE s.id = ?" + access;
-        Object[] bindings = actor.admin ? new Object[]{id} : new Object[]{id, actor.id.toString()};
-        JsonObject snapshot = sql.first(query, Ranking::snapshot, bindings);
+                + " WHERE s.id = ?";
+        JsonObject snapshot = sql.first(query, Ranking::snapshot, id);
         require(snapshot != null, "submission_not_found");
         JsonObject out = result(true, "ok");
         out.add("result", snapshot);

@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static ru.spark108.teamevents.network.ViewData.array;
@@ -43,10 +44,14 @@ final class Dashboard extends EventScreen {
         }
     }
 
-    private static final String[] FILTERS = {"ALL", "AVAILABLE", "COMPLETED", "TEAM", "INDIVIDUAL",
+    private static final Tab[] PLAYER_TABS = {Tab.LIST, Tab.TEAM, Tab.REWARDS};
+    private static final String[] PLAYER_FILTERS = {"ALL", "AVAILABLE", "COMPLETED", "TEAM", "INDIVIDUAL"};
+    private static final String[] ADMIN_FILTERS = {"ALL", "AVAILABLE", "COMPLETED", "TEAM", "INDIVIDUAL",
             "SCHEDULED", "FINISHED"};
+    private static final long SEARCH_DELAY = TimeUnit.MILLISECONDS.toNanos(200);
     private Tab tab;
     private final boolean admin;
+    private final String[] filters;
     private JsonObject data = new JsonObject();
     private JsonObject detail;
     private JsonObject standings;
@@ -55,9 +60,10 @@ final class Dashboard extends EventScreen {
     private String adminFocus = "";
     private String challengeId = "";
     private String selectedTeam = "";
-    private String search = "", category = "";
+    private String search = "";
     private int page, filter, offset, lastRequestedSize;
-    private long receiptPlace, refreshAfter;
+    private long receiptPlace, refreshAfter, searchAfter;
+    private GuiTextField searchBox;
     private GuiTextField primary, secondary;
     private Form form;
     private boolean refreshPending;
@@ -85,6 +91,7 @@ final class Dashboard extends EventScreen {
     Dashboard(EventNetwork network, boolean admin, boolean management) {
         super(network);
         this.admin = admin;
+        filters = admin ? ADMIN_FILTERS : PLAYER_FILTERS;
         tab = admin && management ? Tab.ADMIN : Tab.LIST;
     }
 
@@ -95,6 +102,9 @@ final class Dashboard extends EventScreen {
         super.updateScreen();
         if (refreshAfter != 0 && System.currentTimeMillis() >= refreshAfter) {
             refreshAfter = 0;
+            refreshPending = true;
+        }
+        if (searchBox != null && searchAfter != 0 && !busy() && System.nanoTime() - searchAfter >= 0) {
             refreshPending = true;
         }
         if (refreshPending && !busy() && !confirming() && form == null && selectedResult == null) {
@@ -127,20 +137,17 @@ final class Dashboard extends EventScreen {
 
     @Override
     protected void remember() {
-        if (primary == null) return;
-        if (form != null) {
-            form.values[0] = primary.getText();
-            if (secondary != null) form.values[1] = secondary.getText();
-        } else if (tab == Tab.LIST) {
-            search = primary.getText();
-            category = secondary.getText();
-        }
+        if (form == null || primary == null) return;
+        form.values[0] = primary.getText();
+        if (secondary != null) form.values[1] = secondary.getText();
     }
 
     @Override
     protected void layout() {
         if (lastRequestedSize > 0 && lastRequestedSize != pageSize() && form == null && detail == null
                 && selectedResult == null && tab != Tab.TEAM) refreshPending = true;
+        GuiTextField previousSearch = searchBox;
+        searchBox = null;
         primary = null;
         secondary = null;
         tabs();
@@ -149,7 +156,7 @@ final class Dashboard extends EventScreen {
         if (selectedResult != null) { resultLayout(); return; }
         if (adminView != null) { adminViewLayout(); return; }
         switch (tab) {
-            case LIST: listLayout(); break;
+            case LIST: listLayout(previousSearch); break;
             case TEAM: teamLayout(); break;
             case HISTORY: historyLayout(); break;
             case REWARDS: rewardsLayout(); break;
@@ -159,19 +166,20 @@ final class Dashboard extends EventScreen {
     }
 
     private void tabs() {
-        int count = admin ? Tab.values().length : Tab.values().length - 1;
+        Tab[] visible = admin ? Tab.values() : PLAYER_TABS;
+        int count = visible.length;
         String[] labels = new String[count];
         int[] preferredWidths = new int[count];
         int preferredTotal = 0;
         for (int i = 0; i < count; i++) {
-            labels[i] = tr(Tab.values()[i].label);
+            labels[i] = tr(visible[i].label);
             preferredWidths[i] = fontRendererObj.getStringWidth(labels[i]) + 8;
             preferredTotal += preferredWidths[i];
         }
         int available = inner - (count - 1) * gap();
         int x = leftContent();
         for (int i = 0; i < count; i++) {
-            Tab target = Tab.values()[i];
+            Tab target = visible[i];
             int buttonWidth = available >= preferredTotal
                     ? preferredWidths[i] + (available - preferredTotal) / count
                     : available * preferredWidths[i] / preferredTotal;
@@ -207,6 +215,12 @@ final class Dashboard extends EventScreen {
             return;
         }
         Route route = adminView == null ? tab.route : adminView;
+        if (route == Route.LIST && searchAfter != 0) {
+            page = 0;
+            offset = 0;
+            searchAfter = 0;
+        }
+        String query = search;
         JsonObject options = new JsonObject();
         options.addProperty("page", page);
         lastRequestedSize = pageSize();
@@ -214,9 +228,8 @@ final class Dashboard extends EventScreen {
         if (route == Route.TEAM) {
             options = teamOptions();
         } else if (route == Route.LIST) {
-            options.addProperty("query", search);
-            options.addProperty("category", category);
-            options.addProperty("filter", FILTERS[filter]);
+            options.addProperty("query", query);
+            options.addProperty("filter", filters[filter]);
             if (!selectedTeam.isEmpty()) options.addProperty("teamId", selectedTeam);
         } else if (route == Route.ADMIN_RESULTS) {
             options.addProperty("id", adminFocus);
@@ -224,7 +237,7 @@ final class Dashboard extends EventScreen {
             options.addProperty("player", adminFocus);
         }
         request(route, options, response -> {
-            if (!EventNetwork.success(response)) return;
+            if (!EventNetwork.success(response) || route == Route.LIST && !query.equals(search)) return;
             if (route != Route.TEAM || !text(object(data, "team"), "id", "")
                     .equals(text(object(response, "team"), "id", ""))) {
                 offset = 0;
@@ -249,40 +262,39 @@ final class Dashboard extends EventScreen {
     }
 
     private int rowStart() {
-        if (tab == Tab.LIST) return filterY() + buttonStep();
+        if (tab == Tab.LIST) return contentTop + fieldOffset() + buttonStep();
         if (tab == Tab.ADMIN) return contentTop + (adminView == null ? 2 : 1) * buttonStep();
         return contentTop;
     }
 
-    private int filterY() { return contentTop + fieldStep(); }
     private int rowBottom() { return contentEnd; }
-    private void listLayout() {
-        int fieldWidth = (inner - 12) / 2;
-        caption(tr("search"), leftContent(), contentTop, fieldWidth, MUTED);
-        caption(tr("category"), leftContent() + fieldWidth + 10, contentTop, fieldWidth, MUTED);
-        primary = input(search, leftContent(), contentTop + fieldOffset(), fieldWidth, 100);
-        secondary = input(category, leftContent() + fieldWidth + 10, contentTop + fieldOffset(), fieldWidth, 48);
-        int half = (inner - 4) / 2;
-        button(tr("filter", label(FILTERS[filter])), leftContent(), filterY(), half, () -> {
-            remember();
-            filter = (filter + 1) % FILTERS.length;
+    private void listLayout(GuiTextField previousSearch) {
+        int filterWidth = Math.min(inner / 2, Math.max(150, inner / 3));
+        int searchWidth = inner - gap() - filterWidth;
+        int controlY = contentTop + fieldOffset();
+        caption(tr("search"), leftContent(), contentTop, searchWidth, MUTED);
+        searchBox = input(search, leftContent(), controlY + (buttonHeight() - fieldHeight()) / 2, searchWidth, 100);
+        if (previousSearch != null) {
+            searchBox.setFocused(previousSearch.isFocused());
+            searchBox.setCursorPosition(previousSearch.getCursorPosition());
+            searchBox.setSelectionPos(previousSearch.getSelectionEnd());
+        }
+        button(tr("filter", label(filters[filter])), rightContent() - filterWidth, controlY, filterWidth, () -> {
+            filter = (filter + 1) % filters.length;
             page = 0;
             rebuild();
             refresh();
         });
-        button(tr("apply"), leftContent() + half + 4, filterY(), half, this::applyFields);
         int y = rowStart();
         for (JsonElement entry : array(data, "items")) {
             if (y + rowHeight() > rowBottom()) break;
             JsonObject item = object(entry);
             String id = text(item, "id", "");
             String title = text(item, "title", id);
-            String subtitle = text(item, "category", "");
             long places = number(item, "places", 0);
-            subtitle = join(subtitle, name(text(item, "type", "")), name(text(item, "period", "")),
-                    name(text(item, "status", "")), placesLabel(number(item, "occupied", 0), places),
-                    preview(item), timeRemaining(number(item, "endsAt", 0)));
-            row(title, subtitle, text(item, "icon", ""), y, () -> openChallenge(id));
+            String subtitle = join(name(text(item, "type", "")), name(text(item, "period", "")),
+                    placesLabel(number(item, "occupied", 0), places), timeRemaining(number(item, "endsAt", 0)));
+            row(title, subtitle, text(item, "icon", ""), preview(item), y, () -> openChallenge(id));
             y += rowStep();
         }
         emptyIfNeeded(y);
@@ -291,28 +303,33 @@ final class Dashboard extends EventScreen {
 
     @Override
     protected boolean enter() {
-        if (primary == null || !primary.isFocused() && (secondary == null || !secondary.isFocused())) return false;
-        if (form != null) {
-            remember();
-            form.action.accept(form.values.clone());
-        } else {
-            applyFields();
-        }
+        if (form == null || primary == null || !primary.isFocused() && (secondary == null || !secondary.isFocused())) return false;
+        remember();
+        form.action.accept(form.values.clone());
         return true;
     }
 
-    private void applyFields() {
-        remember();
-        page = 0;
-        offset = 0;
-        refresh();
+    @Override
+    protected void keyTyped(char character, int code) {
+        if (!confirming() && searchBox != null && searchBox.textboxKeyTyped(character, code)) {
+            String value = searchBox.getText();
+            if (!value.equals(search)) {
+                search = value;
+                searchAfter = System.nanoTime() + SEARCH_DELAY;
+            }
+            return;
+        }
+        super.keyTyped(character, code);
     }
 
     private void openChallenge(String id) {
         JsonObject options = teamOptions();
         options.addProperty("id", id);
         request(Route.INFO, options, response -> {
-            if (!EventNetwork.success(response)) return;
+            if (!EventNetwork.success(response)) {
+                if ("challenge_not_found".equals(text(response, "code", ""))) closeChallenge();
+                return;
+            }
             boolean newChallenge = detail == null || !id.equals(challengeId);
             if (newChallenge || !text(response, "periodId", "").equals(text(detail, "periodId", ""))) {
                 challengeDetails.reset();
@@ -338,6 +355,10 @@ final class Dashboard extends EventScreen {
         options.addProperty("size", standingsRequestedSize);
         options.addProperty("offset", offset);
         request(Route.CHALLENGE_STANDINGS, options, response -> {
+            if ("challenge_not_found".equals(text(response, "code", ""))) {
+                closeChallenge();
+                return;
+            }
             if (EventNetwork.success(response)
                     && !text(detail, "periodId", "").equals(text(response, "periodId", ""))) {
                 standings = null;
@@ -361,19 +382,21 @@ final class Dashboard extends EventScreen {
         boolean needsTeam = choose && selectedTeam.isEmpty();
         challengeDetails.layout(detail, standings, receiptPlace, needsTeam, this::changeStandingsPage);
         int cell = choose ? (inner - 8) / 3 : (inner - 4) / 2;
-        button(tr("back"), leftContent(), footerY(), cell, () -> {
-            detail = null;
-            standings = null;
-            challengeId = "";
-            challengeDetails.reset();
-            rebuild();
-            refreshPending = true;
-        });
+        button(tr("back"), leftContent(), footerY(), cell, this::closeChallenge);
         if (choose) button(tr("choose_team"), leftContent() + cell + 4, footerY(), cell,
                 () -> chooseTeam(array(detail, "choices")));
         boolean ready = flag(detail, "eligible", false) && !needsTeam;
         filledAccent(button(tr("submit"), rightContent() - cell, footerY(), cell,
                 ready ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
+    }
+
+    private void closeChallenge() {
+        detail = null;
+        standings = null;
+        challengeId = "";
+        challengeDetails.reset();
+        rebuild();
+        refreshPending = true;
     }
 
     private void submitChallenge() {
@@ -793,8 +816,12 @@ final class Dashboard extends EventScreen {
     }
 
     private void row(String title, String subtitle, String item, int y, Runnable operation) {
+        row(title, subtitle, item, "", y, operation);
+    }
+
+    private void row(String title, String subtitle, String item, String reward, int y, Runnable operation) {
         int itemSpace = item.isEmpty() ? 0 : iconSize() + gap() + 6;
-        rowButton(title, subtitle, leftContent() + itemSpace, y, inner - itemSpace, operation);
+        rowButton(title, subtitle, reward, leftContent() + itemSpace, y, inner - itemSpace, operation);
         if (!item.isEmpty()) icon(item, 0, leftContent() + 3, y + (rowHeight() - iconSize()) / 2);
     }
 

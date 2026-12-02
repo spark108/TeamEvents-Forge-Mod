@@ -43,7 +43,7 @@ public final class DatabaseBoundaryTest {
             JsonArray roster = new JsonArray();
             for (int i = 0; i < 128; i++) {
                 JsonObject member = new JsonObject();
-                member.addProperty("id", i == 0 ? operator.id.toString() : UUID.randomUUID().toString());
+                member.addProperty("id", i == 0 ? operator.id.toString() : i == 1 ? player.id.toString() : UUID.randomUUID().toString());
                 member.addProperty("name", "Имя исторического игрока острова " + i);
                 member.addProperty("role", i == 0 ? "LEADER" : i % 2 == 0 ? "TRUST" : "MEMBER");
                 member.addProperty("joinedAt", 1);
@@ -60,7 +60,8 @@ public final class DatabaseBoundaryTest {
 
             JsonObject detailRequest = new JsonObject();
             detailRequest.add("submissionId", result.get("submissionId"));
-            assertCode("submission_not_found", store.execute(player, "history.details", detailRequest, null));
+            assertCode("forbidden", store.execute(player, "history", new JsonObject(), null));
+            assertCode("forbidden", store.execute(player, "history.details", detailRequest, null));
             JsonObject historic = ok(store.execute(operator, "history.details", detailRequest, null));
             assertEquals(128, historic.getAsJsonObject("result").getAsJsonObject("team").getAsJsonArray("members").size());
             assertTrue(historic.toString().getBytes(StandardCharsets.UTF_8).length < 30000);
@@ -218,7 +219,8 @@ public final class DatabaseBoundaryTest {
                 }
 
                 assertCode("submission_review_required", store.reserve(player, request, input, null));
-                assertTrue(ok(store.execute(player, "history", new JsonObject(), null)).getAsJsonArray("items").size() == 0);
+                JsonObject results = ok(store.execute(operator, "admin.results", input, null));
+                assertEquals(0, results.getAsJsonArray("items").size());
                 String backup = ok(store.execute(operator, "admin.backup", new JsonObject(), null)).get("file").getAsString();
                 assertTrue(Files.size(directory.resolve(backup)) > 0);
             } finally {

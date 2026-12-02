@@ -435,7 +435,11 @@ public final class EventCommand extends CommandBase {
 
     @Override
     public List addTabCompletionOptions(ICommandSender sender, String[] arguments) {
-        if (arguments.length == 1) return getListOfStringsMatchingLastWord(arguments, ACTIONS);
+        if (arguments.length == 1) {
+            List matches = getListOfStringsMatchingLastWord(arguments, ACTIONS);
+            if (!sender.canCommandSenderUseCommand(2, NAME)) matches.remove("history");
+            return matches;
+        }
         String action = arguments[0].toLowerCase(Locale.ROOT);
         if ("team".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, TEAM_ACTIONS);
         if ("reward".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, "list", "inspect", "retry", "cancel");
