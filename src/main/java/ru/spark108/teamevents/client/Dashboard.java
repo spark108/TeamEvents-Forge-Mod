@@ -91,6 +91,7 @@ final class Dashboard extends EventScreen {
     }
 
     @Override void invalidated() { refreshPending = true; }
+    @Override protected boolean adminTypeface() { return tab == Tab.ADMIN; }
 
     @Override
     protected String heading() {
@@ -740,10 +741,16 @@ final class Dashboard extends EventScreen {
     private void displayLines(List<String> lines, int top, int end) {
         int shown = Math.max(1, (end - top) / lineHeight());
         offset = Math.min(offset, Math.max(0, lines.size() - shown));
-        scrollIndicator(offset, shown, lines.size(), top, end);
+        scrollIndicator(offset, shown, lines.size(), top, end, this::scrollTextTo);
         for (int i = 0; i < shown && offset + i < lines.size(); i++) {
             caption(lines.get(offset + i), leftContent(), top + i * lineHeight(), inner - 4, i == 0 ? ACCENT : INK);
         }
+    }
+
+    private void scrollTextTo(int position) {
+        if (offset == position) return;
+        offset = position;
+        rebuild();
     }
 
     private void paragraph(List<String> lines, String label, String paragraph) {

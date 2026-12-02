@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 import static ru.spark108.teamevents.network.ViewData.number;
 import static ru.spark108.teamevents.network.ViewData.text;
@@ -62,7 +63,9 @@ abstract class EventScreen extends GuiScreen {
     private int bannerColor = MUTED;
     private Request pending;
     private Confirmation confirmation;
-    private int scrollTop, scrollBottom, scrollThumbTop, scrollThumbBottom;
+    private ScrollTrack scrollTrack;
+    private IntConsumer scrollTo;
+    private int scrollGrab = -1;
 
     private static final class Caption {
         final String text;
@@ -124,7 +127,7 @@ abstract class EventScreen extends GuiScreen {
     public final void initGui() {
         Keyboard.enableRepeatEvents(true);
         if (started) remember();
-        fontRendererObj = GuiArtwork.font(mc.fontRenderer);
+        updateTypeface();
         compact = height < 360 || width < 450;
         inset = Math.max(Math.min(compact ? 12 : 32, Math.max(6, width / 24)), (width - 1000) / 2);
         inner = width - 2 * inset;
@@ -148,9 +151,11 @@ abstract class EventScreen extends GuiScreen {
     protected void scroll(int lines) {}
     protected boolean enter() { return false; }
     protected int navigationRows() { return 1; }
+    protected boolean adminTypeface() { return false; }
     void invalidated() {}
 
     final void rebuild() {
+        updateTypeface();
         buttonList.clear();
         actions.clear();
         boxes.clear();
@@ -158,7 +163,8 @@ abstract class EventScreen extends GuiScreen {
         labels.clear();
         icons.clear();
         hints.clear();
-        scrollBottom = 0;
+        scrollTrack = null;
+        scrollTo = null;
         if (confirmation == null) {
             layout();
         } else {
@@ -181,6 +187,11 @@ abstract class EventScreen extends GuiScreen {
                 rebuild();
             });
         }
+    }
+
+    private void updateTypeface() {
+        fontRendererObj = adminTypeface() ? ElementaTypography.adminFace(mc.fontRenderer, false)
+                : GuiArtwork.font(mc.fontRenderer);
     }
 
     final void open(GuiScreen screen) {
@@ -372,14 +383,13 @@ abstract class EventScreen extends GuiScreen {
         return y >= contentTop && y + elementHeight <= contentEnd;
     }
 
-    final void scrollIndicator(int offset, int shown, int total, int start, int end) {
-        if (shown >= total || end <= start) return;
-        scrollTop = start;
-        scrollBottom = end;
-        int track = end - start;
-        int thumb = Math.min(track, Math.max(10, track * shown / total));
-        scrollThumbTop = start + (track - thumb) * offset / (total - shown);
-        scrollThumbBottom = scrollThumbTop + thumb;
+    final void scrollIndicator(int offset, int shown, int total, int start, int end, IntConsumer change) {
+        scrollTrack = ScrollTrack.create(start, end, offset, shown, total);
+        scrollTo = change;
+    }
+
+    private boolean onScrollTrack(int x, int y) {
+        return scrollTrack != null && x >= rightContent() && x < rightContent() + 10 && scrollTrack.contains(y);
     }
 
     final List<String> wrap(String value, int width) {
@@ -395,23 +405,25 @@ abstract class EventScreen extends GuiScreen {
         drawRect(0, contentEnd, width, contentEnd + 1, LINE);
         GuiArtwork.rounded(leftContent(), gap(), leftContent() + 3, headerHeight - gap(), 1, ACCENT);
         float titleScale = compact ? 1.15F : 1.5F;
-        String title = clipped(heading(), (int) ((inner - iconSize() - 18) / titleScale));
-        int titleY = (headerHeight - (int) (textHeight() * titleScale)) / 2;
+        FontRenderer titleFont = adminTypeface() ? ElementaTypography.adminFace(mc.fontRenderer, true) : fontRendererObj;
+        String title = clipped(titleFont, heading(), (int) ((inner - iconSize() - 18) / titleScale));
+        int titleY = (headerHeight - (int) (titleFont.FONT_HEIGHT * titleScale)) / 2;
         GL11.glPushMatrix();
         try {
             GL11.glTranslatef(leftContent() + 11, titleY, 0);
             GL11.glScalef(titleScale, titleScale, 1);
-            fontRendererObj.drawString(title, 0, 0, INK);
+            titleFont.drawString(title, 0, 0, INK);
         } finally {
             GL11.glPopMatrix();
         }
         if (!banner.isEmpty()) {
             fontRendererObj.drawString(clipped(banner, inner), leftContent(), height - gap() - textHeight(), bannerColor);
         }
-        if (scrollBottom != 0) {
+        if (scrollTrack != null) {
             int rail = rightContent() + 3;
-            GuiArtwork.rounded(rail, scrollTop, rail + 3, scrollBottom, 1, CARD);
-            GuiArtwork.rounded(rail, scrollThumbTop, rail + 3, scrollThumbBottom, 1, ACCENT);
+            GuiArtwork.rounded(rail, scrollTrack.top, rail + 4, scrollTrack.bottom, 2, CARD);
+            GuiArtwork.rounded(rail, scrollTrack.thumbTop, rail + 4, scrollTrack.thumbBottom, 2,
+                    scrollGrab >= 0 || onScrollTrack(mouseX, mouseY) ? ACCENT : MUTED);
         }
         for (Caption label : labels) {
             fontRendererObj.drawString(clipped(label.text, label.width), label.x, label.y, label.color);
@@ -503,8 +515,13 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final String clipped(String value, int budget) {
-        if (fontRendererObj.getStringWidth(value) <= budget) return value;
-        return fontRendererObj.trimStringToWidth(value, Math.max(0, budget - fontRendererObj.getStringWidth("…"))) + "…";
+        return clipped(fontRendererObj, value, budget);
+    }
+
+    private static String clipped(FontRenderer font, String value, int budget) {
+        if (font.getStringWidth(value) <= budget) return value;
+        String suffix = font.getStringWidth("…") > 0 ? "…" : "...";
+        return font.trimStringToWidth(value, Math.max(0, budget - font.getStringWidth(suffix))) + suffix;
     }
 
     @Override
@@ -520,18 +537,28 @@ abstract class EventScreen extends GuiScreen {
         if (busy()) return;
         for (GuiTextField box : boxes) if (box.getVisible()) box.mouseClicked(x, y, button);
         for (TextArea area : textAreas) area.mouseDown(x, y, button);
+        if (button == 0 && onScrollTrack(x, y)) {
+            if (scrollTrack.onThumb(y)) scrollGrab = y - scrollTrack.thumbTop;
+            else scrollTo.accept(scrollTrack.pageAt(y));
+            return;
+        }
         super.mouseClicked(x, y, button);
     }
 
     @Override
     protected void mouseClickMove(int x, int y, int button, long elapsed) {
         if (busy()) return;
+        if (button == 0 && scrollGrab >= 0 && scrollTrack != null) {
+            scrollTo.accept(scrollTrack.dragTo(y, scrollGrab));
+            return;
+        }
         for (TextArea area : textAreas) if (area.mouseDrag(x, y, button)) return;
         super.mouseClickMove(x, y, button, elapsed);
     }
 
     @Override
     protected void mouseMovedOrUp(int x, int y, int button) {
+        if (button == 0) scrollGrab = -1;
         for (TextArea area : textAreas) area.mouseUp(button);
         super.mouseMovedOrUp(x, y, button);
     }

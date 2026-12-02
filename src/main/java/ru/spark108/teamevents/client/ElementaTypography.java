@@ -1,5 +1,8 @@
 package ru.spark108.teamevents.client;
 
+import com.google.common.io.ByteStreams;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.util.ResourceLocation;
@@ -7,10 +10,16 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.awt.Color;
+import java.io.ByteArrayInputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,6 +31,9 @@ final class ElementaTypography extends FontRenderer {
     private static final Color SHADOW = new Color(0, 0, 0, 150);
     private static FontRenderer cached;
     private static boolean checked;
+    private static FontRenderer adminBody;
+    private static FontRenderer adminTitle;
+    private static boolean adminChecked;
 
     private final FontRenderer vanilla;
     private final MethodHandle measure;
@@ -33,18 +45,32 @@ final class ElementaTypography extends FontRenderer {
         if (vanilla instanceof ElementaTypography) return vanilla;
         if (!checked) {
             checked = true;
-            cached = load(vanilla);
+            cached = load(vanilla, null);
         }
         return cached == null ? vanilla : cached;
     }
 
-    private static FontRenderer load(FontRenderer vanilla) {
+    static FontRenderer adminFace(FontRenderer vanilla, boolean heading) {
+        FontRenderer fallback = select(vanilla);
+        if (fallback == vanilla) return vanilla;
+        if (!adminChecked) {
+            adminChecked = true;
+            adminBody = load(vanilla, "minecraft-five-regular");
+            adminTitle = load(vanilla, "minecraft-five");
+        }
+        FontRenderer admin = heading ? adminTitle : adminBody;
+        return admin == vanilla ? fallback : admin;
+    }
+
+    private static FontRenderer load(FontRenderer vanilla, String atlas) {
         try {
             ClassLoader loader = ElementaTypography.class.getClassLoader();
-            Class<?> defaults = Class.forName(FONTS + "DefaultFonts", true, loader);
             Class<?> provider = Class.forName(FONTS + "FontProvider", true, loader);
-            Object font = defaults.getMethod("getMINECRAFT_RUS_FONT_RENDERER").invoke(null);
             Class<?> renderer = Class.forName(FONTS + "FontRenderer", true, loader);
+            Object font = atlas == null
+                    ? Class.forName(FONTS + "DefaultFonts", true, loader)
+                            .getMethod("getMINECRAFT_RUS_FONT_RENDERER").invoke(null)
+                    : adminProvider(loader, renderer, atlas);
             // Elementa initializes this shader through its Window lifecycle, which GuiScreen does not use.
             Object companion = renderer.getField("Companion").get(null);
             companion.getClass().getMethod("initShaders").invoke(companion);
@@ -64,14 +90,41 @@ final class ElementaTypography extends FontRenderer {
             float descenders = (float) provider.getMethod("getBelowLineHeight").invoke(font);
             float height = baseline + descenders;
             if (!(height > 0) || !Float.isFinite(height)) return vanilla;
-            LOG.info("TeamEvents GUI typeface: LemonElementa MinecraftRus");
+            LOG.info("TeamEvents GUI typeface: {}", atlas == null ? "LemonElementa MinecraftRus" : "LemonAdminPanel " + atlas);
             return new ElementaTypography(Minecraft.getMinecraft(), vanilla, measure, draw,
                     Math.min(1F, vanilla.FONT_HEIGHT / height));
-        } catch (ClassNotFoundException absent) {
+        } catch (ClassNotFoundException | FileNotFoundException absent) {
             return vanilla;
-        } catch (ReflectiveOperationException | LinkageError incompatible) {
+        } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError incompatible) {
             LOG.warn("TeamEvents could not initialize the LemonElementa typeface.", incompatible);
             return vanilla;
+        }
+    }
+
+    private static Object adminProvider(ClassLoader loader, Class<?> renderer, String atlas)
+            throws ReflectiveOperationException, IOException {
+        Class<?> infoType = Class.forName(FONTS + "data.FontInfo", true, loader);
+        Class<?> fontType = Class.forName(FONTS + "data.Font", true, loader);
+        Object parser = infoType.getField("Companion").get(null);
+        String path = "fonts/" + atlas;
+        byte[] metrics = readAtlasResource(path + ".json", 512 * 1024);
+        byte[] texture = readAtlasResource(path + ".png", 2 * 1024 * 1024);
+        try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(metrics), StandardCharsets.UTF_8)) {
+            JsonObject json = new JsonParser().parse(reader).getAsJsonObject();
+            Object info = parser.getClass().getMethod("fromJson", JsonObject.class).invoke(parser, json);
+            Object font = fontType.getConstructor(infoType, InputStream.class)
+                    .newInstance(info, new ByteArrayInputStream(texture));
+            return renderer.getConstructor(fontType, fontType, fontType, fontType, fontType, fontType,
+                    float.class, float.class).newInstance(font, font, null, null, null, null, 14.5F, 18.5F);
+        }
+    }
+
+    private static byte[] readAtlasResource(String path, int maxBytes) throws IOException {
+        ResourceLocation location = new ResourceLocation("lemonadminpanel", path);
+        try (InputStream input = Minecraft.getMinecraft().getResourceManager().getResource(location).getInputStream()) {
+            byte[] data = ByteStreams.toByteArray(ByteStreams.limit(input, maxBytes + 1L));
+            if (data.length > maxBytes) throw new IOException("Oversized font resource " + path);
+            return data;
         }
     }
 

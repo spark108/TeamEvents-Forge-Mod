@@ -36,6 +36,7 @@ final class TextArea extends Gui {
     private int verticalTarget = -1;
     private boolean focused;
     private boolean dragging;
+    private int scrollGrab = -1;
     private long blinkStart;
 
     TextArea(FontRenderer font, int x, int y, int width, int height, int lineHeight,
@@ -126,12 +127,26 @@ final class TextArea extends Gui {
     void mouseDown(int mouseX, int mouseY, int button) {
         if (button != 0) return;
         focused = contains(mouseX, mouseY);
+        scrollGrab = -1;
+        ScrollTrack track = scrollTrack();
+        if (focused && track != null && mouseX >= x + width - PADDING - 3 && track.contains(mouseY)) {
+            dragging = false;
+            if (track.onThumb(mouseY)) scrollGrab = mouseY - track.thumbTop;
+            else firstLine = track.pageAt(mouseY);
+            return;
+        }
         dragging = focused;
         if (dragging) placeCaret(mouseX, mouseY, GuiScreen.isShiftKeyDown());
     }
 
     boolean mouseDrag(int mouseX, int mouseY, int button) {
-        if (!dragging || button != 0) return false;
+        if (button != 0) return false;
+        if (scrollGrab >= 0) {
+            ScrollTrack track = scrollTrack();
+            if (track != null) firstLine = track.dragTo(mouseY, scrollGrab);
+            return true;
+        }
+        if (!dragging) return false;
         if (mouseY < y) firstLine = Math.max(0, firstLine - 1);
         if (mouseY >= y + height) firstLine = Math.min(maxFirstLine(), firstLine + 1);
         placeCaret(mouseX, mouseY, true);
@@ -139,7 +154,10 @@ final class TextArea extends Gui {
     }
 
     void mouseUp(int button) {
-        if (button == 0) dragging = false;
+        if (button == 0) {
+            dragging = false;
+            scrollGrab = -1;
+        }
     }
 
     boolean wheel(int mouseX, int mouseY, int direction) {
@@ -267,16 +285,18 @@ final class TextArea extends Gui {
                 drawRect(cursor, baseline - 1, cursor + 1, baseline + font.FONT_HEIGHT + 1, EventScreen.ACCENT);
             }
         }
-        if (maxFirstLine() > 0) drawScrollbar();
+        ScrollTrack track = scrollTrack();
+        if (track != null) drawScrollbar(track);
     }
 
-    private void drawScrollbar() {
-        int start = y + PADDING;
-        int track = height - 2 * PADDING;
-        int thumb = Math.max(8, track * visibleLines / lines.size());
-        int thumbStart = start + (track - thumb) * firstLine / maxFirstLine();
+    private ScrollTrack scrollTrack() {
+        return ScrollTrack.create(y + PADDING, y + height - PADDING, firstLine, visibleLines, lines.size());
+    }
+
+    private void drawScrollbar(ScrollTrack track) {
         int mark = x + width - PADDING;
-        drawRect(mark, start, mark + 2, start + track, EventScreen.LINE);
-        drawRect(mark, thumbStart, mark + 2, thumbStart + thumb, focused ? EventScreen.ACCENT : EventScreen.MUTED);
+        GuiArtwork.rounded(mark, track.top, mark + 3, track.bottom, 1, EventScreen.LINE);
+        GuiArtwork.rounded(mark, track.thumbTop, mark + 3, track.thumbBottom, 1,
+                focused ? EventScreen.ACCENT : EventScreen.MUTED);
     }
 }

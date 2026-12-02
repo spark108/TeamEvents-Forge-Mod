@@ -27,12 +27,13 @@ final class ChoiceScreen extends EventScreen {
 
     @Override protected void start() {}
     @Override protected String heading() { return title; }
+    @Override protected boolean adminTypeface() { return parent.adminTypeface(); }
 
     @Override
     protected void layout() {
         int y = navigationY();
         offset = Math.min(offset, Math.max(0, choices.size() - visibleRows()));
-        scrollIndicator(offset, visibleRows(), choices.size(), y, contentEnd);
+        scrollIndicator(offset, visibleRows(), choices.size(), y, contentEnd, this::scrollTo);
         for (int i = offset; i < choices.size() && y + buttonHeight() <= contentEnd; i++) {
             JsonObject row = object(choices.get(i));
             button(text(row, "name", text(row, "id", "")), leftContent(), y, inner, () -> {
@@ -50,8 +51,13 @@ final class ChoiceScreen extends EventScreen {
 
     @Override
     protected void scroll(int lines) {
-        int visible = visibleRows();
-        offset = Math.max(0, Math.min(choices.size() - visible, offset + lines));
+        scrollTo(offset + lines);
+    }
+
+    private void scrollTo(int position) {
+        int next = Math.max(0, Math.min(choices.size() - visibleRows(), position));
+        if (offset == next) return;
+        offset = next;
         rebuild();
     }
 }

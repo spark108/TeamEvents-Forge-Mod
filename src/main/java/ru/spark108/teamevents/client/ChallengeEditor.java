@@ -135,7 +135,7 @@ final class ChallengeEditor extends EventScreen {
                 return;
             }
             int visibleHeight = contentEnd - contentTop;
-            scrollIndicator(sectionScroll, visibleHeight, visibleHeight + maxSectionScroll, contentTop, contentEnd);
+            scrollIndicator(sectionScroll, visibleHeight, visibleHeight + maxSectionScroll, contentTop, contentEnd, this::scrollTo);
         }
         int half = (inner - 4) / 2;
         button(tr("back"), leftContent(), footerY(), half, () -> {
@@ -146,10 +146,15 @@ final class ChallengeEditor extends EventScreen {
     }
 
     @Override protected int navigationRows() { return width < 540 ? 2 : 1; }
+    @Override protected boolean adminTypeface() { return true; }
 
     @Override
     protected void scroll(int lines) {
-        int next = Math.max(0, Math.min(maxSectionScroll, sectionScroll + lines * lineHeight()));
+        scrollTo(sectionScroll + lines * lineHeight());
+    }
+
+    private void scrollTo(int position) {
+        int next = Math.max(0, Math.min(maxSectionScroll, position));
         if (sectionScroll == next) return;
         remember();
         sectionScroll = next;
