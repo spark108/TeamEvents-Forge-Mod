@@ -86,13 +86,15 @@ final class Rewards {
     JsonArray enqueue(String submission, String challenge, List<Payment> payments) throws SQLException {
         Set<String> recipients = new LinkedHashSet<>();
         long now = clock.millis();
+        List<Object[]> rows = new ArrayList<>();
         for (Payment payment : payments) {
             boolean points = "POINTS".equals(payment.payload.get("type").getAsString());
-            sql.update("INSERT INTO reward_queue(submission_id,challenge_id,player_uuid,state,reason,created_at,payload)"
-                            + " VALUES (?,?,?,?,?,?,?)", submission, challenge, payment.playerId,
-                    points ? "DELIVERED" : "PENDING", "", now, payment.payload.toString());
+            rows.add(new Object[]{submission, challenge, payment.playerId, points ? "DELIVERED" : "PENDING",
+                    "", now, payment.payload.toString()});
             if (!points) recipients.add(payment.playerId);
         }
+        sql.batch("INSERT INTO reward_queue(submission_id,challenge_id,player_uuid,state,reason,created_at,payload)"
+                + " VALUES (?,?,?,?,?,?,?)", rows);
         JsonArray out = new JsonArray();
         for (String id : recipients) out.add(new com.google.gson.JsonPrimitive(id));
         return out;
@@ -214,4 +216,5 @@ final class Rewards {
         }
     }
 }
+
 

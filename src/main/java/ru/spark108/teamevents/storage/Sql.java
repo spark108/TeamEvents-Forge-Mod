@@ -30,7 +30,7 @@ final class Sql implements AutoCloseable {
         "schema_version", "players", "teams", "team_members", "team_member_history", "team_invites",
         "challenges", "challenge_conditions", "challenge_rewards", "challenge_periods", "submissions",
         "submission_members", "participant_locks", "team_locks", "team_nominations", "reward_queue",
-        "submission_operations", "certificates", "audit_log", "wipes"
+        "submission_operations", "submission_roster_guards", "certificates", "audit_log", "wipes"
     };
 
     private static final long RECONNECT_DELAY_NANOS = 2000000000L;
@@ -101,9 +101,20 @@ final class Sql implements AutoCloseable {
     private void migrate() throws SQLException {
         ddl("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)");
         long version = scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version");
-        if (version > 1) throw new SQLException("TeamEvents schema is newer than this mod");
-        if (version == 1) return;
+        if (version > 2) throw new SQLException("TeamEvents schema is newer than this mod");
+        if (version == 0) migrateInitial();
+        if (version < 2) migrateRosterGuards();
+    }
 
+    private void migrateRosterGuards() throws SQLException {
+        ddl("CREATE TABLE IF NOT EXISTS submission_roster_guards (operation_id VARCHAR(36) NOT NULL, "
+                + "team_id VARCHAR(36) NOT NULL, player_uuid VARCHAR(36) NOT NULL, PRIMARY KEY(operation_id,player_uuid))");
+        index("ix_roster_guard_team", "submission_roster_guards", "team_id");
+        index("ix_roster_guard_player", "submission_roster_guards", "player_uuid");
+        update("INSERT INTO schema_version(version, applied_at) VALUES (?, ?)", 2, Instant.now().toEpochMilli());
+    }
+
+    private void migrateInitial() throws SQLException {
         String auto = sqlite ? "INTEGER PRIMARY KEY AUTOINCREMENT" : "BIGINT AUTO_INCREMENT PRIMARY KEY";
         ddl("CREATE TABLE IF NOT EXISTS players (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(64) NOT NULL, "
                 + "name_key VARCHAR(64) NOT NULL, last_seen BIGINT NOT NULL)");
@@ -239,6 +250,7 @@ final class Sql implements AutoCloseable {
     void recoverInterrupted(long now) throws SQLException {
         update("UPDATE submission_operations SET state = 'REVIEW_REQUIRED', changed_at = ? WHERE state = 'PREPARED'", now);
         update("UPDATE reward_queue SET state = 'REVIEW_REQUIRED', reason = 'interrupted_delivery' WHERE state = 'PROCESSING'");
+        update("DELETE FROM submission_roster_guards");
     }
 
     private static boolean connectionLost(Throwable failure) {
@@ -262,6 +274,17 @@ final class Sql implements AutoCloseable {
         try (PreparedStatement statement = connection.prepareStatement(query)) {
             bind(statement, parameters);
             return statement.executeUpdate();
+        }
+    }
+
+    void batch(String query, List<Object[]> rows) throws SQLException {
+        if (rows.isEmpty()) return;
+        try (PreparedStatement statement = connection.prepareStatement(query)) {
+            for (Object[] row : rows) {
+                bind(statement, row);
+                statement.addBatch();
+            }
+            statement.executeBatch();
         }
     }
 
@@ -364,6 +387,8 @@ final class Sql implements AutoCloseable {
         T read(ResultSet row) throws SQLException;
     }
 }
+
+
 
 
 

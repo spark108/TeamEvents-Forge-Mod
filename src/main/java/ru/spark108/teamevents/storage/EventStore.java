@@ -80,7 +80,6 @@ public final class EventStore implements Store {
 
     private JsonObject route(Actor actor, String action, JsonObject input, JsonObject external) throws Exception {
         if (action.startsWith("team.")) {
-            if (!"team.info".equals(action)) submissions.noPending(null);
             if ("team.disband".equals(action)) {
                 require(actor.player && actor.participate && external == null, "forbidden");
                 JsonObject team = teams.resolve(actor, null, false);
@@ -351,6 +350,7 @@ public final class EventStore implements Store {
         }
     }
 }
+
 
 
 

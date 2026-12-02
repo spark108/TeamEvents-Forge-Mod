@@ -10,9 +10,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -54,6 +56,7 @@ final class Teams {
             case "team.create":
                 require(standalone, "external_team_readonly");
                 require("SOLO".equals(source), "already_in_team");
+                ensureRosterIdle(teamId, player);
                 return create(actor, teamName(input));
             case "team.accept":
             case "team.decline":
@@ -62,6 +65,7 @@ final class Teams {
             case "team.select":
             case "team.recipient":
                 leader(team, player);
+                ensureRosterIdle(teamId, player);
                 return nominate(team, input, "team.select".equals(action) ? "SUBMITTER" : "RECIPIENT");
             default:
                 break;
@@ -69,11 +73,13 @@ final class Teams {
         require(!"SOLO".equals(source), "not_in_team");
         if ("team.rename".equals(action)) {
             leader(team, player);
+            ensureRosterIdle(teamId, player);
             String name = teamName(input);
             rename(player, teamId, name);
             return info(player, resolve(actor, external, false), external);
         }
         require(standalone, "external_team_readonly");
+        if (!"team.invite".equals(action)) ensureRosterIdle(teamId, player);
         switch (action) {
             case "team.invite":
                 leader(team, player);
@@ -214,9 +220,12 @@ final class Teams {
                     leader, revision, id, leader, revision);
             if (!leader.equals(before[1])) sql.update("DELETE FROM team_nominations WHERE team_id = ?", id);
         }
-        List<String> previous = sql.select("SELECT player_uuid FROM team_members WHERE team_id = ?",
-                row -> row.getString(1), id);
-        for (String player : previous) {
+        Map<String, FormerMember> previous = new HashMap<>();
+        for (FormerMember individual : sql.select("SELECT player_uuid,role,joined_at FROM team_members WHERE team_id = ?",
+                row -> new FormerMember(row.getString(1), row.getString(2), row.getLong(3)), id)) {
+            previous.put(individual.id, individual);
+        }
+        for (String player : previous.keySet()) {
             if (member(team, player) == null) {
                 history(id, player, "SYNC_LEAVE", "");
                 sql.update("DELETE FROM team_members WHERE team_id = ? AND player_uuid = ?", id, player);
@@ -228,15 +237,29 @@ final class Teams {
             String player = member.get("id").getAsString();
             String role = member.get("role").getAsString();
             long joined = member.get("joinedAt").getAsLong();
-            if (previous.contains(player)) {
-                if (sql.update("UPDATE team_members SET role = ?, joined_at = ? WHERE team_id = ? AND player_uuid = ? "
-                        + "AND (role <> ? OR joined_at <> ?)", role, joined, id, player, role, joined) > 0) {
+            FormerMember individual = previous.get(player);
+            if (individual != null) {
+                if (!individual.role.equals(role) || individual.joinedAt != joined) {
+                    sql.update("UPDATE team_members SET role = ?, joined_at = ? WHERE team_id = ? AND player_uuid = ?",
+                            role, joined, id, player);
                     history(id, player, "SYNC_UPDATE", role);
                 }
             } else {
-                insertMember(id, player, role, joined);
+                insertMember(id, player, role, joined, before == null ? "SYNC_BASELINE" : "JOIN");
                 if (before != null) lockNewMember(id, player);
             }
+        }
+    }
+
+    private static final class FormerMember {
+        final String id;
+        final String role;
+        final long joinedAt;
+
+        FormerMember(String id, String role, long joinedAt) {
+            this.id = id;
+            this.role = role;
+            this.joinedAt = joinedAt;
         }
     }
 
@@ -409,6 +432,7 @@ final class Teams {
         require(invited != null, "invite_not_found");
         if (accept) {
             require("SOLO".equals(team.get("source").getAsString()), "already_in_team");
+            ensureRosterIdle(invited, player);
             require(sql.scalar("SELECT COUNT(*) FROM team_members WHERE team_id = ?", invited) < MAX_MEMBERS, "team_full");
             insertMember(invited, player, "MEMBER", clock.millis());
             lockNewMember(invited, player);
@@ -438,8 +462,23 @@ final class Teams {
     }
 
     private void insertMember(String team, String player, String role, long joined) throws SQLException {
+        insertMember(team, player, role, joined, "JOIN");
+    }
+
+    private void insertMember(String team, String player, String role, long joined, String action) throws SQLException {
         sql.update("INSERT INTO team_members(team_id,player_uuid,role,joined_at) VALUES (?,?,?,?)", team, player, role, joined);
-        history(team, player, "JOIN", role);
+        history(team, player, action, role);
+    }
+
+    private void ensureRosterIdle(String team, String player) throws SQLException {
+        require(sql.first("SELECT 1 FROM submission_roster_guards WHERE team_id = ? OR player_uuid = ? LIMIT 1",
+                row -> row.getInt(1), team, player) == null, "submission_busy");
+    }
+
+    boolean rosterChangedSince(String team, long cutoff) throws SQLException {
+        return sql.first("SELECT 1 FROM team_member_history WHERE team_id = ? AND changed_at > ? "
+                + "AND action IN ('JOIN','LEAVE','KICK','TRANSFER','DISBAND','SYNC_LEAVE','SYNC_UPDATE') LIMIT 1",
+                row -> row.getInt(1), team, cutoff) != null;
     }
 
     private void remove(String team, String player, String action) throws SQLException {
@@ -509,5 +548,7 @@ final class Teams {
         sql.update("UPDATE teams SET revision = revision + 1 WHERE id = ?", id);
     }
 }
+
+
 
 

@@ -18,6 +18,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
@@ -77,6 +79,81 @@ public final class DatabaseBoundaryTest {
             assertCode("forbidden", store.execute(editor, "admin.state",
                     json("{id:'command-reward',revision:0,state:'ACTIVE'}"), null));
         }
+    }
+
+    @Test public void reservationsOnlyBlockChangesToThePreparedRoster() throws Exception {
+        Path directory = folder.newFolder().toPath();
+        Actor joining = actor(false);
+        Actor otherTeamLeader = actor(false);
+        String url = "jdbc:sqlite:" + directory.resolve("events.sqlite");
+        try (EventStore initial = store(url, "", "", directory)) {
+            ok(initial.execute(operator, "player.remember", new JsonObject(), null));
+        }
+        try (Connection connection = DriverManager.getConnection(url);
+             Statement migrationFixture = connection.createStatement()) {
+            migrationFixture.executeUpdate("DROP TABLE submission_roster_guards");
+            migrationFixture.executeUpdate("DELETE FROM schema_version WHERE version = 2");
+        }
+        try (EventStore store = store(url, "", "", directory)) {
+            prepareTeam(store, "Active roster", player);
+            ok(store.execute(joining, "player.remember", new JsonObject(), null));
+            JsonObject target = new JsonObject();
+            target.addProperty("player", joining.id.toString());
+            ok(store.execute(operator, "team.invite", target, null));
+            JsonObject create = json("{revision:-1,challenge:{id:'roster-fixture',status:'ACTIVE',type:'TEAM',"
+                    + "conditions:[{item:'minecraft:paper'}]}}");
+            ok(store.execute(operator, "admin.save", create, null));
+            JsonObject prepared = ok(store.reserve(operator, UUID.randomUUID(), json("{id:'roster-fixture'}"), null));
+            String operation = prepared.get("operation").getAsString();
+
+            assertCode("submission_busy", store.execute(player, "team.leave", new JsonObject(), null));
+            assertCode("submission_busy", store.execute(joining, "team.accept", json("{teamId:'Active roster'}"), null));
+            ok(store.execute(otherTeamLeader, "team.create", json("{name:'Other roster'}"), null));
+            ok(store.execute(otherTeamLeader, "team.rename", json("{name:'Renamed roster'}"), null));
+
+            ok(store.abort(operator, operation, false));
+            ok(store.execute(joining, "team.accept", json("{teamId:'Active roster'}"), null));
+        }
+    }
+
+    @Test public void stableRosterDetectsRemovalEvenWhenOnlyTheLeaderRemains() throws Exception {
+        Path directory = folder.newFolder().toPath();
+        AdjustableClock clock = new AdjustableClock();
+        try (EventStore store = new EventStore("jdbc:sqlite:" + directory.resolve("events.sqlite"), "", "",
+                clock, ZoneOffset.UTC, directory)) {
+            prepareTeam(store, "Stable roster", player);
+            clock.advance();
+            JsonObject create = json("{revision:-1,challenge:{id:'stable-roster',status:'ACTIVE',type:'TEAM',stableRoster:true,"
+                    + "conditions:[{item:'minecraft:paper'}]}}");
+            ok(store.execute(operator, "admin.save", create, null));
+            JsonObject input = json("{id:'stable-roster'}");
+            JsonObject prepared = ok(store.reserve(operator, UUID.randomUUID(), input, null));
+            ok(store.abort(operator, prepared.get("operation").getAsString(), false));
+            clock.advance();
+            ok(store.execute(player, "team.leave", new JsonObject(), null));
+            assertCode("roster_changed", store.reserve(operator, UUID.randomUUID(), input, null));
+        }
+    }
+
+    private void prepareTeam(EventStore store, String name, Actor member) throws Exception {
+        JsonObject teamName = new JsonObject();
+        teamName.addProperty("name", name);
+        ok(store.execute(operator, "team.create", teamName, null));
+        ok(store.execute(member, "player.remember", new JsonObject(), null));
+        JsonObject invited = new JsonObject();
+        invited.addProperty("player", member.id.toString());
+        ok(store.execute(operator, "team.invite", invited, null));
+        JsonObject accept = new JsonObject();
+        accept.addProperty("teamId", name);
+        ok(store.execute(member, "team.accept", accept, null));
+    }
+
+    private static final class AdjustableClock extends Clock {
+        private Instant current = Instant.parse("2026-03-29T12:00:00Z");
+        void advance() { current = current.plusSeconds(1); }
+        @Override public Instant instant() { return current; }
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(current, zone); }
     }
 
     @Test public void mariadbRestoresConnectionWithoutRepeatingPreparedOperations() throws Exception {
@@ -150,3 +227,4 @@ public final class DatabaseBoundaryTest {
         assertEquals(result.toString(), expected, result.get("code").getAsString());
     }
 }
+

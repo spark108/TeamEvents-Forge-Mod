@@ -100,6 +100,14 @@ final class Submissions {
         sql.update("INSERT INTO submission_operations(id,player_uuid,request_id,challenge_id,period_key,state,changed_at,payload) "
                         + "VALUES (?,?,?,?,?,?,?,?)", token, player, requestId.toString(), id,
                 period.key, "PREPARED", clock.millis(), out.toString());
+        if ("TEAM".equals(challenge.get("type").getAsString())) {
+            String teamId = team.get("id").getAsString();
+            List<Object[]> guards = new ArrayList<>();
+            for (JsonElement element : team.getAsJsonArray("members")) {
+                guards.add(new Object[]{token, teamId, element.getAsJsonObject().get("id").getAsString()});
+            }
+            sql.batch("INSERT INTO submission_roster_guards(operation_id,team_id,player_uuid) VALUES (?,?,?)", guards);
+        }
         return out;
     }
 
@@ -124,7 +132,8 @@ final class Submissions {
         long rosterCutoff = Math.max(period.starts, number(challenge, "openAt", 0, 0, Long.MAX_VALUE));
         if (rosterCutoff == 0) rosterCutoff = number(challenge, "publishedAt", 0, 0, Long.MAX_VALUE);
         boolean stable = challenge.get("stableRoster").getAsBoolean();
-        if (members.size() > 1 && (membership > 0 || stable)) {
+        if (!"SOLO".equals(team.get("source").getAsString()) && (membership > 0 || stable)) {
+            if (stable && teams.rosterChangedSince(teamId, rosterCutoff)) return "roster_changed";
             for (JsonElement element : members) {
                 long joined = element.getAsJsonObject().get("joinedAt").getAsLong();
                 if (joined == 0 || clock.millis() - joined < membership) return "membership_too_recent";
@@ -205,16 +214,18 @@ final class Submissions {
         sql.update("INSERT INTO submissions(id,challenge_id,period_key,place,player_uuid,team_id,participation,completed_at,points,"
                         + "disqualified,snapshot) VALUES (?,?,?,?,?,?,?,?,?,0,?)", token, id, period.key, place, player,
                 team.get("id").getAsString(), challenge.get("type").getAsString(), clock.millis(), points, snapshot.toString());
+        List<Object[]> participants = new ArrayList<>();
+        List<Object[]> locks = new ArrayList<>();
         for (JsonElement element : members) {
             JsonObject member = element.getAsJsonObject();
             String memberId = member.get("id").getAsString();
             long memberPoints = 0;
             for (Rewards.Payment payment : payments) if (payment.playerId.equals(memberId)) memberPoints += payment.points();
-            sql.update("INSERT INTO submission_members(submission_id,player_uuid,player_name,points) VALUES (?,?,?,?)",
-                    token, memberId, member.get("name").getAsString(), memberPoints);
-            sql.update("INSERT INTO participant_locks(challenge_id,period_key,player_uuid,submission_id) VALUES (?,?,?,?)",
-                    id, period.key, memberId, token);
+            participants.add(new Object[]{token, memberId, member.get("name").getAsString(), memberPoints});
+            locks.add(new Object[]{id, period.key, memberId, token});
         }
+        sql.batch("INSERT INTO submission_members(submission_id,player_uuid,player_name,points) VALUES (?,?,?,?)", participants);
+        sql.batch("INSERT INTO participant_locks(challenge_id,period_key,player_uuid,submission_id) VALUES (?,?,?,?)", locks);
         if ("TEAM".equals(challenge.get("type").getAsString())) {
             sql.update("INSERT INTO team_locks(challenge_id,period_key,team_id,submission_id) VALUES (?,?,?,?)",
                     id, period.key, team.get("id").getAsString(), token);
@@ -334,6 +345,7 @@ final class Submissions {
     private void updateOperation(String token, String state, JsonObject payload) throws SQLException {
         sql.update("UPDATE submission_operations SET state = ?, changed_at = ?, payload = ? WHERE id = ?",
                 state, clock.millis(), payload.toString(), token);
+        sql.update("DELETE FROM submission_roster_guards WHERE operation_id = ?", token);
     }
 
     boolean exists(String query, Object... args) throws SQLException {
@@ -355,6 +367,8 @@ final class Submissions {
         }
     }
 }
+
+
 
 
 
