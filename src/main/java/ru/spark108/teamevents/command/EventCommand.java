@@ -28,6 +28,7 @@ import static ru.spark108.teamevents.network.ViewData.array;
 import static ru.spark108.teamevents.network.ViewData.flag;
 import static ru.spark108.teamevents.network.ViewData.number;
 import static ru.spark108.teamevents.network.ViewData.object;
+import static ru.spark108.teamevents.network.ViewData.teamLeaderName;
 import static ru.spark108.teamevents.network.ViewData.text;
 import static ru.spark108.teamevents.network.ViewData.with;
 
@@ -165,7 +166,8 @@ public final class EventCommand extends CommandBase {
             return;
         }
         switch (arguments[1].toLowerCase(Locale.ROOT)) {
-            case "create": show(sender, Route.CREATE_TEAM, with("name", remainder(arguments, 2))); break;
+            case "create": show(sender, Route.CREATE_TEAM,
+                    arguments.length > 2 ? with("name", remainder(arguments, 2)) : new JsonObject()); break;
             case "rename": show(sender, Route.RENAME, with("name", remainder(arguments, 2))); break;
             case "invite": show(sender, Route.INVITE, with("player", required(arguments, 2))); break;
             case "kick": show(sender, Route.KICK, with("player", required(arguments, 2))); break;
@@ -287,7 +289,7 @@ public final class EventCommand extends CommandBase {
             }
             case TEAM: {
                 JsonObject team = object(result, "team");
-                message(sender, "teamevents.command.team", text(team, "name", ""), text(team, "id", ""));
+                message(sender, "teamevents.command.team", teamDisplayName(team), text(team, "id", ""));
                 for (JsonElement entry : array(team, "members")) {
                     JsonObject member = object(entry);
                     line(sender, text(member, "name", text(member, "id", "")) + " • "
@@ -295,11 +297,11 @@ public final class EventCommand extends CommandBase {
                 }
                 for (JsonElement entry : array(result, "choices")) {
                     JsonObject choice = object(entry);
-                    message(sender, "teamevents.ui.team_choice", text(choice, "name", ""), text(choice, "id", ""));
+                    message(sender, "teamevents.ui.team_choice", teamDisplayName(choice), text(choice, "id", ""));
                 }
                 for (JsonElement entry : array(result, "invites")) {
                     JsonObject invite = object(entry);
-                    message(sender, "teamevents.command.invite", text(invite, "name", ""),
+                    message(sender, "teamevents.command.invite", teamDisplayName(invite),
                             text(invite, "teamId", text(invite, "id", "")));
                 }
                 break;
@@ -353,6 +355,14 @@ public final class EventCommand extends CommandBase {
 
     private static ChatComponentTranslation valueLabel(String group, String value) {
         return new ChatComponentTranslation("teamevents." + group + "." + value.toLowerCase(Locale.ROOT));
+    }
+
+    private static Object teamDisplayName(JsonObject team) {
+        String leader = teamLeaderName(team);
+        if (!leader.isEmpty() && !"SOLO".equals(text(team, "source", ""))) {
+            return new ChatComponentTranslation("teamevents.ui.team_display_name", leader);
+        }
+        return text(team, "name", "");
     }
 
     private void status(ICommandSender sender, boolean successful, String code) {

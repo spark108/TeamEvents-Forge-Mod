@@ -57,7 +57,7 @@ final class Teams {
                 require(standalone, "external_team_readonly");
                 require("SOLO".equals(source), "already_in_team");
                 ensureRosterIdle(teamId, player);
-                return create(actor, teamName(input));
+                return create(actor, input.has("name") ? teamName(input) : null);
             case "team.accept":
             case "team.decline":
                 require(standalone, "external_team_readonly");
@@ -306,6 +306,8 @@ final class Teams {
             preview.add(key, team.get(key));
         }
         JsonArray members = team.getAsJsonArray("members");
+        JsonObject leader = member(team, team.get("leader").getAsString());
+        if (leader != null && !leader.get("id").equals(leader.get("name"))) preview.add("leaderName", leader.get("name"));
         preview.addProperty("memberCount", members.size());
         if (maxMembers > 0) {
             JsonArray small = new JsonArray();
@@ -338,8 +340,9 @@ final class Teams {
         JsonArray invites = new JsonArray();
         JsonArray history = new JsonArray();
         if (external == null) {
-            for (JsonObject invite : sql.select("SELECT t.id,t.name,COALESCE(p.name,i.inviter) FROM team_invites i "
+            for (JsonObject invite : sql.select("SELECT t.id,t.name,COALESCE(p.name,i.inviter),l.name FROM team_invites i "
                     + "JOIN teams t ON t.id = i.team_id LEFT JOIN players p ON p.uuid = i.inviter "
+                    + "LEFT JOIN players l ON l.uuid = t.leader "
                     + "WHERE i.player_uuid = ? AND i.expires_at > ? ORDER BY i.expires_at DESC LIMIT 25", Teams::inviteRow,
                     player, clock.millis())) invites.add(invite);
         }
@@ -360,6 +363,7 @@ final class Teams {
         out.addProperty("teamId", row.getString(1));
         out.addProperty("name", row.getString(2));
         out.addProperty("inviter", row.getString(3));
+        out.addProperty("leaderName", row.getString(4));
         return out;
     }
 
@@ -395,9 +399,17 @@ final class Teams {
     private JsonObject create(Actor actor, String name) throws SQLException {
         String player = actor.id.toString();
         String id = UUID.randomUUID().toString();
-        uniqueName(name, id);
+        String key;
+        if (name == null) {
+            String prefix = "Команда игрока ";
+            name = prefix + actor.name.substring(0, Math.min(actor.name.length(), 64 - prefix.length()));
+            key = "@" + id;
+        } else {
+            uniqueName(name, id);
+            key = lower(name);
+        }
         sql.update("INSERT INTO teams(id,name,name_key,leader,source,revision,created_at) VALUES (?,?,?,?,?,?,?)",
-                id, name, lower(name), player, "STANDALONE", 1, clock.millis());
+                id, name, key, player, "STANDALONE", 1, clock.millis());
         insertMember(id, player, "LEADER", clock.millis());
         return info(player, localSnapshot(id), null);
     }
@@ -421,6 +433,7 @@ final class Teams {
                 id, target, actor.id.toString(), expires);
         JsonObject out = result(true, "invited");
         out.add("team", team);
+        out.addProperty("recipientId", target);
         return out;
     }
 

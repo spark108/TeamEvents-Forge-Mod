@@ -39,6 +39,21 @@ public final class ViewData {
         return value != null && value.isJsonArray() ? value.getAsJsonArray() : new JsonArray();
     }
 
+    public static String teamLeaderName(JsonObject team) {
+        String nickname = text(team, "leaderName", "");
+        if (!nickname.isEmpty()) return nickname;
+        String leader = text(team, "leader", "");
+        if (leader.isEmpty()) return "";
+        for (JsonElement entry : array(team, "members")) {
+            JsonObject member = object(entry);
+            if (leader.equals(text(member, "id", ""))) {
+                String name = text(member, "name", "");
+                return leader.equals(name) ? "" : name;
+            }
+        }
+        return "";
+    }
+
     public static JsonObject with(String key, String value) {
         JsonObject options = new JsonObject();
         options.addProperty(key, value);

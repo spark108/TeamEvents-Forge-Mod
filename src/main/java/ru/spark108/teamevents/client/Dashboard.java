@@ -25,6 +25,7 @@ import static ru.spark108.teamevents.network.ViewData.array;
 import static ru.spark108.teamevents.network.ViewData.flag;
 import static ru.spark108.teamevents.network.ViewData.number;
 import static ru.spark108.teamevents.network.ViewData.object;
+import static ru.spark108.teamevents.network.ViewData.teamLeaderName;
 import static ru.spark108.teamevents.network.ViewData.text;
 import static ru.spark108.teamevents.network.ViewData.with;
 
@@ -336,7 +337,7 @@ final class Dashboard extends EventScreen {
         paragraph(lines, "", text(challenge, "description", ""));
         paragraph(lines, tr("rules"), text(challenge, "rules", ""));
         JsonObject team = object(detail, "team");
-        lines.add(tr("team_name", text(team, "name", "—")));
+        lines.add(teamDisplayName(team, "—"));
         lines.add(tr("recipient", name(text(challenge, "recipient", "SUBMITTER"))));
         lines.add(tr("submitter", name(text(challenge, "submitter", "ANY_MEMBER"))));
         lines.add(tr("next_place", number(detail, "nextPlace", 0)));
@@ -407,7 +408,7 @@ final class Dashboard extends EventScreen {
                 String id = text(member, "id", "");
                 roster.add(new PlayerRoster.Member(id, text(member, "name", id), text(member, "role", "MEMBER")));
             }
-            String title = join(text(team, "name", ""), name(source), tr("team_member_count", roster.size()));
+            String title = join(teamDisplayName(team, ""), tr("team_member_count", roster.size()));
             caption(title, leftContent(), contentTop, inner, INK);
             teamRoster.layout(this, roster, contentTop + lineHeight(), leader ? member -> manageMember(member, localTeam) : null);
         } else {
@@ -416,7 +417,7 @@ final class Dashboard extends EventScreen {
 
         Map<String, Runnable> actions = new LinkedHashMap<>();
         if (!hasTeam && flag(data, "localMembership", true)) {
-            actions.put(tr("team_create"), () -> singleField(Route.CREATE_TEAM, "team_create", "team_name_input", "name"));
+            actions.put(tr("team_create"), () -> mutate(Route.CREATE_TEAM, new JsonObject()));
         }
         if (leader && localTeam) {
             actions.put(tr("invite_action"), () -> open(new InvitePlayersScreen(network, this,
@@ -429,7 +430,6 @@ final class Dashboard extends EventScreen {
         if (invitations.size() > 0) {
             actions.put(tr("team_invitations", invitations.size()), () -> chooseInvite(invitations));
         }
-        if (leader) actions.put(tr("rename"), () -> singleField(Route.RENAME, "rename", "team_name_input", "name"));
         if (choices.size() > 1) actions.put(tr("choose_team"), () -> chooseTeam(choices));
         if (array(data, "history").size() > 0) actions.put(tr("team_history"), () -> showTeamHistory(true));
         if (leader && localTeam) actions.put(tr("disband"), () ->
@@ -511,7 +511,14 @@ final class Dashboard extends EventScreen {
     }
 
     private void chooseTeam(JsonArray choices) {
-        open(new ChoiceScreen(network, this, tr("choose_team"), choices, choice -> {
+        JsonArray options = new JsonArray();
+        for (JsonElement entry : choices) {
+            JsonObject team = object(entry);
+            JsonObject choice = with("name", teamDisplayName(team, ""));
+            choice.addProperty("id", text(team, "id", ""));
+            options.add(choice);
+        }
+        open(new ChoiceScreen(network, this, tr("choose_team"), options, choice -> {
             selectedTeam = text(choice, "id", "");
             refreshPending = true;
         }));
@@ -521,7 +528,7 @@ final class Dashboard extends EventScreen {
         JsonArray choices = new JsonArray();
         for (JsonElement entry : invitations) {
             JsonObject invite = object(entry);
-            JsonObject choice = with("name", join(text(invite, "name", ""), text(invite, "inviter", "")));
+            JsonObject choice = with("name", teamDisplayName(invite, ""));
             choice.addProperty("teamId", text(invite, "teamId", text(invite, "id", "")));
             choices.add(choice);
         }
@@ -595,8 +602,8 @@ final class Dashboard extends EventScreen {
             if (y + rowHeight() > rowBottom()) break;
             JsonObject row = object(entry);
             JsonObject team = object(row, "team");
-            String title = tr("ranking_row", number(row, "place", 0), text(row, "title", text(row, "name", text(row, "id", ""))));
-            String subtitle = join(text(row, "submitter", ""), text(team, "name", ""), date(number(row, "at", 0)),
+            String title = tr("ranking_row", number(row, "place", 0), text(row, "title", teamDisplayName(row, text(row, "id", ""))));
+            String subtitle = join(text(row, "submitter", ""), teamDisplayName(team, ""), date(number(row, "at", 0)),
                     text(row, "count", ""), tr("points", number(row, "points", 0)));
             row(title, subtitle, "", y, () -> readResult(row));
             y += rowStep();
@@ -630,7 +637,7 @@ final class Dashboard extends EventScreen {
         lines.add(tr("submitted_by", text(row, "submitter", text(row, "name", ""))));
         lines.add(tr("points", number(row, "points", 0)));
         JsonObject team = object(row, "team");
-        if (team.has("name")) lines.add(tr("team_name", text(team, "name", "")));
+        if (team.has("name")) lines.add(teamDisplayName(team, ""));
         for (JsonElement entry : array(team, "members")) {
             JsonObject member = object(entry);
             lines.add("• " + text(member, "name", text(member, "id", "")) + "  •  " + name(text(member, "role", "MEMBER")));
@@ -768,11 +775,7 @@ final class Dashboard extends EventScreen {
     }
 
     private void singleField(Route route, String title, String label, String key) {
-        beginForm(tr(title), new String[]{label}, values -> {
-            JsonObject options = route == Route.RENAME ? teamOptions() : new JsonObject();
-            options.addProperty(key, values[0]);
-            mutate(route, options);
-        });
+        beginForm(tr(title), new String[]{label}, values -> mutate(route, with(key, values[0])));
     }
 
     private void beginForm(String title, String[] labels, Consumer<String[]> submit) {
@@ -908,6 +911,12 @@ final class Dashboard extends EventScreen {
         List<String> nonEmpty = new ArrayList<>();
         for (String value : values) if (!value.isEmpty()) nonEmpty.add(value);
         return String.join("  •  ", nonEmpty);
+    }
+
+    private static String teamDisplayName(JsonObject team, String fallback) {
+        String leader = teamLeaderName(team);
+        if (!leader.isEmpty() && !"SOLO".equals(text(team, "source", ""))) return tr("team_display_name", leader);
+        return text(team, "name", fallback);
     }
 
     private static String date(long at) {

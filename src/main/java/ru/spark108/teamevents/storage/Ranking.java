@@ -37,8 +37,9 @@ final class Ranking {
         String query;
         if ("TEAM".equals(scope)) {
             query = "SELECT s.team_id AS entry_id,MAX(s.completed_at) AS recent,COUNT(*) AS completed,SUM(s.points) AS score,"
-                    + "MAX(t.name) AS entry_name FROM submissions s JOIN challenges c ON c.id = s.challenge_id "
-                    + "LEFT JOIN teams t ON t.id = s.team_id WHERE s.disqualified = 0 AND s.participation = 'TEAM'" + visibility
+                    + "MAX(t.name) AS entry_name,MAX(p.name) AS leader_name FROM submissions s "
+                    + "JOIN challenges c ON c.id = s.challenge_id LEFT JOIN teams t ON t.id = s.team_id "
+                    + "LEFT JOIN players p ON p.uuid = t.leader WHERE s.disqualified = 0 AND s.participation = 'TEAM'" + visibility
                     + " GROUP BY s.team_id ORDER BY " + order + " LIMIT ? OFFSET ?";
         } else {
             query = "SELECT m.player_uuid AS entry_id,MAX(s.completed_at) AS recent,COUNT(*) AS completed,SUM(m.points) AS score,"
@@ -51,6 +52,9 @@ final class Ranking {
             JsonObject item = new JsonObject();
             item.addProperty("id", row.getString("entry_id"));
             item.addProperty("name", row.getString("entry_name"));
+            if ("TEAM".equals(scope) && row.getString("leader_name") != null) {
+                item.addProperty("leaderName", row.getString("leader_name"));
+            }
             item.addProperty("at", row.getLong("recent"));
             item.addProperty("count", row.getLong("completed"));
             item.addProperty("points", row.getLong("score"));
@@ -63,7 +67,11 @@ final class Ranking {
                 JsonObject latest = sql.first("SELECT snapshot FROM submissions WHERE team_id = ? AND participation = 'TEAM' "
                         + "AND disqualified = 0 ORDER BY completed_at DESC,id DESC LIMIT 1",
                         result -> parse(result.getString(1)), row.get("id").getAsString());
-                if (latest != null) row.add("name", latest.getAsJsonObject("team").get("name"));
+                if (latest != null) {
+                    JsonObject team = Teams.teamSummary(latest.getAsJsonObject("team"), 0);
+                    row.add("name", team.get("name"));
+                    if (!row.has("leaderName") && team.has("leaderName")) row.add("leaderName", team.get("leaderName"));
+                }
             }
         }
         return page.response(rows);
