@@ -62,7 +62,7 @@ final class AdminTools extends EventScreen {
                     + name(text(reward, "type", "")) + " × " + number(reward, "amount", 0), x, y + 22, inner, INK);
             String reason = text(reward, "reason", "");
             caption(reason.isEmpty() ? text(reward, "eventId", "") :
-                    translate("teamevents.result." + reason, reason.replace('_', ' ')), x, y + 33, inner, MUTED);
+                    resultText(reason), x, y + 33, inner, MUTED);
         }
         button(tr("back"), x, bottom - 36, inner, () -> {
             parent.invalidated();
@@ -108,5 +108,3 @@ final class AdminTools extends EventScreen {
         }
     }
 }
-
-

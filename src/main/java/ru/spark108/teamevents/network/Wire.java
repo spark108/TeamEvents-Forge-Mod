@@ -126,5 +126,3 @@ public abstract class Wire implements IMessage {
         }
     }
 }
-
-

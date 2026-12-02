@@ -24,13 +24,14 @@ import java.util.function.Consumer;
 import static ru.spark108.teamevents.network.ViewData.number;
 import static ru.spark108.teamevents.network.ViewData.text;
 
+@SuppressWarnings("unchecked")
 abstract class EventScreen extends GuiScreen {
-    static final int PAPER = 0xff0f131d;
-    static final int CARD = 0xff1a2230;
-    static final int LINE = 0xff2a3548;
-    static final int INK = 0xfff0f3f8;
-    static final int MUTED = 0xffaab7ca;
-    static final int MINT = 0xffffe45c;
+    static final int PAPER = GuiArtwork.SURFACE;
+    static final int CARD = GuiArtwork.CARD;
+    static final int LINE = GuiArtwork.CARD_HOVER;
+    static final int INK = GuiArtwork.TEXT;
+    static final int MUTED = GuiArtwork.MUTED;
+    static final int ACCENT = GuiArtwork.ACCENT;
     static final int ERROR = 0xffffb1a6;
 
     final EventNetwork network;
@@ -136,6 +137,7 @@ abstract class EventScreen extends GuiScreen {
     protected abstract void layout();
     protected void remember() {}
     protected void scroll(int lines) {}
+    protected boolean enter() { return false; }
     void invalidated() {}
 
     final void rebuild() {
@@ -225,8 +227,20 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void result(String code, boolean ok) {
-        banner = translate("teamevents.result." + code, code.replace('_', ' '));
-        bannerColor = ok ? MINT : ERROR;
+        banner = resultText(code);
+        bannerColor = ok ? ACCENT : ERROR;
+    }
+
+    static String resultText(String code) {
+        String key = "teamevents.result." + code;
+        String translated = I18n.format(key);
+        if (!translated.equals(key)) return translated;
+        if (code.startsWith("invalid_")) {
+            String field = "teamevents.ui.field_" + code.substring(8);
+            String label = I18n.format(field);
+            if (!label.equals(field)) return tr("invalid_field", label);
+        }
+        return tr("error_code", code);
     }
 
     final void clearBanner() { banner = ""; }
@@ -262,12 +276,25 @@ abstract class EventScreen extends GuiScreen {
     final GuiButton button(String label, int x, int y, int buttonWidth, Runnable action) {
         int id = actions.size();
         String shortLabel = clipped(label, buttonWidth - 8);
-        GuiButton button = new FlatButton(id, x, y, buttonWidth, shortLabel);
+        GuiButton button = new FlatButton(id, x, y, buttonWidth, shortLabel, null);
         button.enabled = action != null;
         buttonList.add(button);
         actions.put(id, action);
         if (!shortLabel.equals(label)) hints.put(id, label);
         return button;
+    }
+
+    final void rowButton(String title, String subtitle, int x, int y, int width, Runnable action) {
+        int id = actions.size();
+        String shortTitle = clipped(title, width - 12);
+        String shortDetails = clipped(subtitle, width - 12);
+        FlatButton button = new FlatButton(id, x, y, width, shortTitle, shortDetails);
+        button.enabled = action != null;
+        buttonList.add(button);
+        actions.put(id, action);
+        if (!shortTitle.equals(title) || !shortDetails.equals(subtitle)) {
+            hints.put(id, title + "  •  " + subtitle);
+        }
     }
 
     final void accent(GuiButton button) {
@@ -286,7 +313,7 @@ abstract class EventScreen extends GuiScreen {
     public final void drawScreen(int mouseX, int mouseY, float delta) {
         drawDefaultBackground();
         GuiArtwork.rounded(left, top, right, bottom, 7, PAPER);
-        GuiArtwork.rounded(left + 10, top + 8, left + 13, top + 20, 1, MINT);
+        GuiArtwork.rounded(left + 10, top + 8, left + 13, top + 20, 1, ACCENT);
         GuiArtwork.panel(left + 10, top + 25, right - 10, top + 26, LINE);
         fontRendererObj.drawStringWithShadow(clipped(heading(), inner - 8), left + 19, top + 10, INK);
         if (!banner.isEmpty()) {
@@ -343,6 +370,7 @@ abstract class EventScreen extends GuiScreen {
 
     @Override
     protected void mouseClicked(int x, int y, int button) {
+        if (busy()) return;
         for (GuiTextField box : boxes) box.mouseClicked(x, y, button);
         super.mouseClicked(x, y, button);
     }
@@ -354,6 +382,8 @@ abstract class EventScreen extends GuiScreen {
             rebuild();
             return;
         }
+        if (busy() && code != Keyboard.KEY_ESCAPE) return;
+        if (confirmation == null && (code == Keyboard.KEY_RETURN || code == Keyboard.KEY_NUMPADENTER) && enter()) return;
         for (GuiTextField box : boxes) if (box.textboxKeyTyped(character, code)) return;
         super.keyTyped(character, code);
     }
@@ -378,25 +408,30 @@ abstract class EventScreen extends GuiScreen {
         return translated.equals(key) ? fallback : translated;
     }
 
-    private static final class FlatButton extends GuiButton {
+    private final class FlatButton extends GuiButton {
+        private final String details;
         private boolean accent;
 
-        FlatButton(int id, int x, int y, int width, String text) {
-            super(id, x, y, width, 18, text);
+        FlatButton(int id, int x, int y, int width, String text, String details) {
+            super(id, x, y, width, details == null ? 18 : 20, text);
+            this.details = details;
         }
 
         @Override
         public void drawButton(Minecraft client, int x, int y) {
             if (!visible) return;
             field_146123_n = x >= xPosition && x < xPosition + width && y >= yPosition && y < yPosition + height;
-            int color = !enabled ? PAPER : field_146123_n ? LINE : CARD;
+            int color = enabled && field_146123_n && !busy() ? LINE : CARD;
             GuiArtwork.rounded(xPosition, yPosition, xPosition + width, yPosition + height, 3, color);
-            if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, MINT);
-            drawCenteredString(client.fontRenderer, displayString, xPosition + width / 2, yPosition + 5,
-                    !enabled ? MUTED : accent ? MINT : INK);
+            if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, ACCENT);
+            if (details != null) {
+                int titleY = yPosition + (details.isEmpty() ? 6 : 2);
+                client.fontRenderer.drawStringWithShadow(displayString, xPosition + 6, titleY, INK);
+                if (!details.isEmpty()) client.fontRenderer.drawStringWithShadow(details, xPosition + 6, yPosition + 11, MUTED);
+            } else {
+                drawCenteredString(client.fontRenderer, displayString, xPosition + width / 2, yPosition + 5,
+                        !enabled || busy() ? MUTED : accent ? ACCENT : INK);
+            }
         }
     }
 }
-
-
-

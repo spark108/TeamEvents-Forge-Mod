@@ -49,7 +49,7 @@ final class Dashboard extends EventScreen {
     private String search = "", category = "", rankingId = "", rankingPeriod = "";
     private String rankingScope = "PLAYER", rankingMetric = "COUNT";
     private int page, filter, offset, lastRequestedSize;
-    private long receiptPlace;
+    private long receiptPlace, refreshAfter;
     private GuiTextField primary, secondary;
     private Form form;
     private boolean refreshPending;
@@ -80,6 +80,10 @@ final class Dashboard extends EventScreen {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        if (refreshAfter != 0 && System.currentTimeMillis() >= refreshAfter) {
+            refreshAfter = 0;
+            refreshPending = true;
+        }
         if (refreshPending && !busy() && !confirming() && form == null && selectedResult == null) {
             refreshPending = false;
             refresh();
@@ -198,14 +202,21 @@ final class Dashboard extends EventScreen {
             data = response;
             page = (int) number(response, "page", page);
             offset = 0;
+            refreshAfter = 0;
+            for (JsonElement entry : array(response, "items")) trackPeriodEnd(object(entry));
             rebuild();
         });
+    }
+
+    private void trackPeriodEnd(JsonObject event) {
+        long end = number(event, "endsAt", 0);
+        if (end > System.currentTimeMillis() && (refreshAfter == 0 || end < refreshAfter)) refreshAfter = end;
     }
 
     private int pageSize() {
         int rowStart = tab == Tab.TOP ? 50 : tab == Tab.LIST ? 51 : tab == Tab.ADMIN ?
                 (adminView == null ? 46 : 25) : 8;
-        return Math.max(1, Math.min(20, Math.floorDiv(contentEnd - contentTop - rowStart - 11, 22) + 1));
+        return Math.max(1, Math.min(20, Math.floorDiv(contentEnd - contentTop - rowStart - 13, 22) + 1));
     }
 
     private void listLayout() {
@@ -225,7 +236,7 @@ final class Dashboard extends EventScreen {
         button(tr("apply"), leftContent() + half + 4, contentTop + 29, half, this::applyFields);
         int y = contentTop + 51;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 18 > contentEnd + 8) break;
+            if (y + 20 > contentEnd + 8) break;
             JsonObject item = object(entry);
             String id = text(item, "id", "");
             String title = text(item, "title", id);
@@ -239,6 +250,18 @@ final class Dashboard extends EventScreen {
         }
         emptyIfNeeded(y);
         pagination();
+    }
+
+    @Override
+    protected boolean enter() {
+        if (primary == null || !primary.isFocused() && (secondary == null || !secondary.isFocused())) return false;
+        if (form != null) {
+            remember();
+            form.action.accept(form.values.clone());
+        } else {
+            applyFields();
+        }
+        return true;
     }
 
     private void applyFields() {
@@ -259,6 +282,7 @@ final class Dashboard extends EventScreen {
             }
             challengeId = id;
             detail = response;
+            trackPeriodEnd(response);
             rebuild();
         });
     }
@@ -292,7 +316,7 @@ final class Dashboard extends EventScreen {
         }
         if (!flag(detail, "eligible", false)) {
             String reason = text(detail, "reason", "event_unavailable");
-            paragraph(lines, tr("unavailable"), translate("teamevents.result." + reason, reason.replace('_', ' ')));
+            paragraph(lines, tr("unavailable"), resultText(reason));
         }
         icon(conditionIcon, 0, right - 29, top + 5);
         displayLines(lines, contentTop + 6, contentEnd + 4);
@@ -438,7 +462,7 @@ final class Dashboard extends EventScreen {
 
     private void resultRows(int y) {
         for (JsonElement entry : array(data, "items")) {
-            if (y + 18 > contentEnd + 7) break;
+            if (y + 20 > contentEnd + 7) break;
             JsonObject row = object(entry);
             JsonObject team = object(row, "team");
             String title = tr("ranking_row", number(row, "place", 0), text(row, "title", text(row, "name", text(row, "id", ""))));
@@ -505,14 +529,14 @@ final class Dashboard extends EventScreen {
     private void rewardsLayout() {
         int y = contentTop + 8;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 18 > contentEnd + 7) break;
+            if (y + 20 > contentEnd + 7) break;
             JsonObject reward = object(entry);
             long id = number(reward, "id", 0);
             String state = text(reward, "status", "");
             String title = "#" + id + "  •  " + name(text(reward, "type", "")) + "  × " + number(reward, "amount", 0);
             String reason = text(reward, "reason", "");
             String subtitle = join(name(state), text(reward, "eventId", ""), reason.isEmpty() ? "" :
-                    translate("teamevents.result." + reason, reason.replace('_', ' ')));
+                    resultText(reason));
             row(title, subtitle, text(reward, "item", ""), y, "PENDING".equals(state) && id > 0
                     ? () -> mutate(Route.CLAIM, withNumber("id", id)) : null);
             y += 22;
@@ -536,7 +560,7 @@ final class Dashboard extends EventScreen {
                 () -> open(new AdminTools(network, this)));
         int y = contentTop + 46;
         for (JsonElement entry : array(data, "items")) {
-            if (y + 18 > contentEnd + 7) break;
+            if (y + 20 > contentEnd + 7) break;
             JsonObject row = object(entry);
             String id = text(row, "id", "");
             row(text(row, "title", id), join(id, name(text(row, "status", "")), name(text(row, "type", ""))),
@@ -574,7 +598,7 @@ final class Dashboard extends EventScreen {
             resultRows(y);
         } else if (adminView == Route.ADMIN_REWARD_LIST) {
             for (JsonElement entry : array(data, "items")) {
-                if (y + 18 > contentEnd + 7) break;
+                if (y + 20 > contentEnd + 7) break;
                 JsonObject reward = object(entry);
                 long id = number(reward, "id", 0);
                 String subtitle = join(name(text(reward, "status", "")), text(reward, "eventId", ""),
@@ -586,7 +610,7 @@ final class Dashboard extends EventScreen {
             emptyIfNeeded(y);
         } else {
             for (JsonElement entry : array(data, "items")) {
-                if (y + 18 > contentEnd + 7) break;
+                if (y + 20 > contentEnd + 7) break;
                 JsonObject row = object(entry);
                 String id = text(row, "operation", text(row, "id", ""));
                 String subtitle = join(name(text(row, "status", text(row, "state", ""))), text(row, "eventId", text(row, "target", "")), text(row, "actor", ""),
@@ -673,8 +697,7 @@ final class Dashboard extends EventScreen {
 
     private void row(String title, String subtitle, String item, int y, Runnable operation) {
         int itemSpace = item.isEmpty() ? 0 : 20;
-        String display = join(title, subtitle);
-        button(display, leftContent() + itemSpace, y, inner - itemSpace, operation);
+        rowButton(title, subtitle, leftContent() + itemSpace, y, inner - itemSpace, operation);
         if (!item.isEmpty()) icon(item, 0, leftContent() + 1, y + 1);
     }
 
@@ -710,7 +733,7 @@ final class Dashboard extends EventScreen {
         int shown = Math.max(1, (end - top) / 11);
         offset = Math.min(offset, Math.max(0, lines.size() - shown));
         for (int i = 0; i < shown && offset + i < lines.size(); i++) {
-            caption(lines.get(offset + i), leftContent(), top + i * 11, inner - 4, i == 0 ? MINT : INK);
+            caption(lines.get(offset + i), leftContent(), top + i * 11, inner - 4, i == 0 ? ACCENT : INK);
         }
     }
 
@@ -771,7 +794,3 @@ final class Dashboard extends EventScreen {
         return result;
     }
 }
-
-
-
-

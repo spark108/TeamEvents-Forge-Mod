@@ -15,6 +15,8 @@ import net.minecraft.network.NetHandlerPlayServer;
 import net.minecraft.server.MinecraftServer;
 import ru.spark108.teamevents.api.Ports;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -36,6 +38,7 @@ public final class EventNetwork {
     private static final int MAX_PENDING = 128;
     private static final int MAX_PER_TICK = 24;
     private static final int MAX_REPLAYS = 32;
+    private static final int MAX_REPLAY_BYTES = 64 * 1024;
 
     private final SimpleNetworkWrapper channel = NetworkRegistry.INSTANCE.newSimpleChannel(CHANNEL);
     private final Ports.GatewayProvider gateway;
@@ -48,6 +51,8 @@ public final class EventNetwork {
     private final Map<NetHandlerPlayServer, Boolean> queued = new ConcurrentHashMap<>();
     private final AtomicInteger pending = new AtomicInteger();
     private final Map<NetHandlerPlayServer, Session> sessions = new HashMap<>();
+    private final MessageDigest digest = newDigest();
+    private boolean invalidated;
     private volatile ClientReceiver receiver;
 
     public interface ClientReceiver {
@@ -68,7 +73,42 @@ public final class EventNetwork {
         private long nextRequest;
         private boolean open;
         private boolean mutationPending;
-        private final Map<UUID, Wire.Reply> replies = new LinkedHashMap<>();
+        private int replayBytes;
+        private final Map<UUID, Replay> replies = new LinkedHashMap<>();
+
+        private void store(UUID id, Replay replay) {
+            Replay previous = replies.put(id, replay);
+            if (previous != null) replayBytes -= previous.bytes();
+            replayBytes += replay.bytes();
+            while (replies.size() > MAX_REPLAYS || replayBytes > MAX_REPLAY_BYTES) {
+                Replay removed = replies.remove(replies.keySet().iterator().next());
+                replayBytes -= removed.bytes();
+            }
+        }
+    }
+
+    private static final class Replay {
+        private final int kind;
+        private final byte[] signature;
+        private final Wire.Reply response;
+
+        private Replay(int kind, byte[] signature, Wire.Reply response) {
+            this.kind = kind;
+            this.signature = signature;
+            this.response = response;
+        }
+
+        private int bytes() {
+            return signature.length + Wire.HEADER_BYTES + response.payload.length;
+        }
+    }
+
+    private static MessageDigest newDigest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is required by Java 8", exception);
+        }
     }
 
     public EventNetwork(Ports.GatewayProvider gateway, int cooldownMillis, int pageLimit, int packetLimit) {
@@ -122,6 +162,12 @@ public final class EventNetwork {
     }
 
     public void invalidate() {
+        invalidated = true;
+    }
+
+    private void notifyOpenScreens() {
+        if (!invalidated) return;
+        invalidated = false;
         Wire.Reply notification = new Wire.Reply(INVALIDATE, SIGNAL, new JsonObject());
         for (Map.Entry<NetHandlerPlayServer, Session> entry : new ArrayList<>(sessions.entrySet())) {
             NetHandlerPlayServer connection = entry.getKey();
@@ -130,6 +176,7 @@ public final class EventNetwork {
     }
 
     public void clear() {
+        invalidated = false;
         sessions.clear();
         Incoming item;
         while ((item = incoming.poll()) != null) {
@@ -175,11 +222,12 @@ public final class EventNetwork {
         if (event.phase != TickEvent.Phase.END) return;
         for (int i = 0; i < MAX_PER_TICK; i++) {
             Incoming item = incoming.poll();
-            if (item == null) return;
+            if (item == null) break;
             queued.remove(item.connection);
             pending.decrementAndGet();
             if (live(item.connection)) process(item);
         }
+        notifyOpenScreens();
     }
 
     @SubscribeEvent
@@ -198,11 +246,6 @@ public final class EventNetwork {
             session.open = false;
             return;
         }
-        Wire.Reply replay = session.replies.get(request.requestId);
-        if (replay != null) {
-            channel.sendTo(replay, connection.playerEntity);
-            return;
-        }
         long now = System.nanoTime();
         long remaining = session.nextRequest - now;
         if (session.nextRequest != 0 && remaining > 0) {
@@ -212,6 +255,15 @@ public final class EventNetwork {
             return;
         }
         session.nextRequest = now + cooldownNanos;
+        Replay replay = session.replies.get(request.requestId);
+        if (replay != null) {
+            if (replay.kind == request.kind && MessageDigest.isEqual(replay.signature, digest.digest(request.payload))) {
+                channel.sendTo(replay.response, connection.playerEntity);
+            } else {
+                reply(connection, request.requestId, Ports.result(false, "request_conflict"));
+            }
+            return;
+        }
         JsonObject input = request.validSize(packetLimit) ? request.body() : null;
         if (input == null || !route.validate(input, pageLimit)) {
             reply(connection, request.requestId, Ports.result(false,
@@ -223,22 +275,18 @@ public final class EventNetwork {
             return;
         }
         if (route.changesState) session.mutationPending = true;
+        byte[] signature = route.changesState ? digest.digest(request.payload) : null;
         dispatch(connection.playerEntity, route, request.requestId, input, result -> {
             if (route.changesState) session.mutationPending = false;
             if (!live(connection)) return;
             Wire.Reply response = reply(connection, request.requestId, result);
-            if (route.changesState) {
-                session.replies.put(request.requestId, response);
-                if (session.replies.size() > MAX_REPLAYS) {
-                    session.replies.remove(session.replies.keySet().iterator().next());
-                }
-            }
+            if (signature != null) session.store(request.requestId, new Replay(request.kind, signature, response));
         });
     }
 
     private Wire.Reply reply(NetHandlerPlayServer connection, UUID requestId, JsonObject result) {
         Wire.Reply response = new Wire.Reply(RESULT, requestId, result);
-        if (!response.validSize(Wire.MAX_BYTES)) {
+        if (!response.validSize(packetLimit)) {
             response = new Wire.Reply(RESULT, requestId, Ports.result(false, "response_too_large"));
         }
         channel.sendTo(response, connection.playerEntity);
@@ -256,4 +304,3 @@ public final class EventNetwork {
                 && server.getConfigurationManager().playerEntityList.contains(connection.playerEntity);
     }
 }
-

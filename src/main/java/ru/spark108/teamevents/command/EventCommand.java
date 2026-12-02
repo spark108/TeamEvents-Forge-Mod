@@ -440,6 +440,3 @@ public final class EventCommand extends CommandBase {
                 || index == 3 && Arrays.asList("select", "recipient").contains(action);
     }
 }
-
-
-
