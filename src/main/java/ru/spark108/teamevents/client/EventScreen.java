@@ -37,15 +37,17 @@ abstract class EventScreen extends GuiScreen {
     static final int ACCENT = GuiArtwork.ACCENT;
     static final int ERROR = 0xffffb1a6;
 
-    private static final int PANEL_INSET = 12;
-    private static final int FIELD_HEIGHT = 16;
+    private static final int FULLSCREEN_BACKGROUND = PAPER | 0xff000000;
+    private static final int CHROME_BACKGROUND = 0xff151a26;
 
     final EventNetwork network;
-    int left;
-    int right;
-    int top;
-    int bottom;
     int inner;
+    private int inset;
+    private int headerHeight;
+    private int footer;
+    private boolean compact;
+    private boolean clippingBody;
+    private int bodyBottom;
     int contentTop;
     int contentEnd;
 
@@ -59,6 +61,7 @@ abstract class EventScreen extends GuiScreen {
     private int bannerColor = MUTED;
     private Request pending;
     private Confirmation confirmation;
+    private int scrollTop, scrollBottom, scrollThumbTop, scrollThumbBottom;
 
     private static final class Caption {
         final String text;
@@ -121,15 +124,13 @@ abstract class EventScreen extends GuiScreen {
         Keyboard.enableRepeatEvents(true);
         if (started) remember();
         fontRendererObj = GuiArtwork.font(mc.fontRenderer);
-        int panelWidth = Math.min(620, width - 12);
-        int panelHeight = Math.min(430, height - 12);
-        left = (width - panelWidth) / 2;
-        right = left + panelWidth;
-        top = (height - panelHeight) / 2;
-        bottom = top + panelHeight;
-        inner = panelWidth - 2 * PANEL_INSET;
-        contentTop = top + 50;
-        contentEnd = bottom - 46;
+        compact = height < 360 || width < 450;
+        inset = Math.max(Math.min(compact ? 12 : 32, Math.max(6, width / 24)), (width - 1000) / 2);
+        inner = width - 2 * inset;
+        headerHeight = compact ? 28 : 40;
+        contentTop = navigationY() + navigationRows() * buttonStep();
+        footer = height - (textHeight() + 2 * gap()) - buttonHeight();
+        contentEnd = footer - gap();
         rebuild();
         if (!started) {
             started = true;
@@ -145,6 +146,7 @@ abstract class EventScreen extends GuiScreen {
     protected void remember() {}
     protected void scroll(int lines) {}
     protected boolean enter() { return false; }
+    protected int navigationRows() { return 1; }
     void invalidated() {}
 
     final void rebuild() {
@@ -154,10 +156,11 @@ abstract class EventScreen extends GuiScreen {
         labels.clear();
         icons.clear();
         hints.clear();
+        scrollBottom = 0;
         if (confirmation == null) {
             layout();
         } else {
-            int middle = top + (bottom - top) / 2;
+            int middle = height / 2;
             List<String> question = wrap(confirmation.label, inner);
             int y = middle - 9 - question.size() * lineHeight();
             for (String line : question) {
@@ -273,11 +276,12 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void caption(String text, int x, int y, int maxWidth, int color) {
-        if (maxWidth > 0) labels.add(new Caption(text, x, y, maxWidth, color));
+        if (maxWidth > 0 && withinBody(y, textHeight())) labels.add(new Caption(text, x, y, maxWidth, color));
     }
 
     final GuiTextField input(String value, int x, int y, int fieldWidth, int limit) {
-        GuiTextField box = new ThemedField(fontRendererObj, x, y, Math.max(20, fieldWidth));
+        GuiTextField box = new ThemedField(fontRendererObj, x, y, Math.max(20, fieldWidth), fieldHeight());
+        box.setVisible(withinBody(y, fieldHeight()));
         box.setMaxStringLength(limit);
         box.setTextColor(INK);
         box.setText(value);
@@ -290,6 +294,7 @@ abstract class EventScreen extends GuiScreen {
         String shortLabel = clipped(label, buttonWidth - 8);
         GuiButton button = new FlatButton(id, x, y, buttonWidth, shortLabel, null);
         button.enabled = action != null;
+        button.visible = withinBody(y, button.height);
         buttonList.add(button);
         actions.put(id, action);
         if (!shortLabel.equals(label)) hints.put(id, label);
@@ -302,6 +307,7 @@ abstract class EventScreen extends GuiScreen {
         String shortDetails = clipped(subtitle, width - 14);
         FlatButton button = new FlatButton(id, x, y, width, shortTitle, shortDetails);
         button.enabled = action != null;
+        button.visible = withinBody(y, button.height);
         buttonList.add(button);
         actions.put(id, action);
         if (!shortTitle.equals(title) || !shortDetails.equals(subtitle)) {
@@ -319,12 +325,51 @@ abstract class EventScreen extends GuiScreen {
         if (item instanceof Item) icons.add(new Icon(new ItemStack((Item) item, 1, damage), x, y));
     }
 
-    final int leftContent() { return left + PANEL_INSET; }
-    final int rightContent() { return right - PANEL_INSET; }
+    final int leftContent() { return inset; }
+    final int rightContent() { return width - inset; }
+    final int navigationY() { return headerHeight + gap(); }
+    final int footerY() { return footer; }
+    final int gap() { return compact ? 5 : 8; }
     final int textHeight() { return fontRendererObj.FONT_HEIGHT; }
-    final int lineHeight() { return textHeight() + 3; }
-    final int rowHeight() { return Math.max(24, 2 * textHeight() + 6); }
-    final int rowStep() { return rowHeight() + 4; }
+    final int lineHeight() { return textHeight() + (compact ? 5 : 7); }
+    final int buttonHeight() { return compact ? 22 : 30; }
+    final int buttonStep() { return buttonHeight() + gap(); }
+    final int fieldHeight() { return compact ? 20 : 26; }
+    final int fieldOffset() { return textHeight() + gap(); }
+    final int fieldStep() { return fieldOffset() + fieldHeight() + gap(); }
+    final int rowHeight() { return Math.max(compact ? 30 : 40, 2 * textHeight() + 8); }
+    final int rowStep() { return rowHeight() + gap(); }
+    final int iconSize() { return compact ? 20 : 24; }
+
+    final void headingIcon(String registryId, int damage) {
+        icon(registryId, damage, rightContent() - iconSize() - 3, (headerHeight - iconSize()) / 2);
+    }
+
+    final void beginBody() {
+        clippingBody = true;
+        bodyBottom = Integer.MIN_VALUE;
+    }
+
+    final int endBody() {
+        clippingBody = false;
+        return bodyBottom;
+    }
+
+    private boolean withinBody(int y, int elementHeight) {
+        if (!clippingBody) return true;
+        bodyBottom = Math.max(bodyBottom, y + elementHeight);
+        return y >= contentTop && y + elementHeight <= contentEnd;
+    }
+
+    final void scrollIndicator(int offset, int shown, int total, int start, int end) {
+        if (shown >= total || end <= start) return;
+        scrollTop = start;
+        scrollBottom = end;
+        int track = end - start;
+        int thumb = Math.min(track, Math.max(10, track * shown / total));
+        scrollThumbTop = start + (track - thumb) * offset / (total - shown);
+        scrollThumbBottom = scrollThumbTop + thumb;
+    }
 
     final List<String> wrap(String value, int width) {
         return fontRendererObj.listFormattedStringToWidth(value, width);
@@ -332,33 +377,44 @@ abstract class EventScreen extends GuiScreen {
 
     @Override
     public final void drawScreen(int mouseX, int mouseY, float delta) {
-        drawDefaultBackground();
-        GuiArtwork.rounded(left, top, right, bottom, 8, PAPER);
-        GuiArtwork.rounded(leftContent(), top + 8, leftContent() + 3, top + 20, 1, ACCENT);
-        GuiArtwork.rounded(leftContent(), top + 25, rightContent(), top + 26, 0.5F, LINE);
-        fontRendererObj.drawString(clipped(heading(), inner - 28), leftContent() + 9,
-                top + 14 - textHeight() / 2, INK);
+        drawRect(0, 0, width, height, FULLSCREEN_BACKGROUND);
+        drawRect(0, 0, width, headerHeight, CHROME_BACKGROUND);
+        drawRect(0, contentEnd, width, height, CHROME_BACKGROUND);
+        drawRect(0, headerHeight, width, headerHeight + 1, LINE);
+        drawRect(0, contentEnd, width, contentEnd + 1, LINE);
+        GuiArtwork.rounded(leftContent(), gap(), leftContent() + 3, headerHeight - gap(), 1, ACCENT);
+        float titleScale = compact ? 1.15F : 1.5F;
+        String title = clipped(heading(), (int) ((inner - iconSize() - 18) / titleScale));
+        int titleY = (headerHeight - (int) (textHeight() * titleScale)) / 2;
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(leftContent() + 11, titleY, 0);
+            GL11.glScalef(titleScale, titleScale, 1);
+            fontRendererObj.drawString(title, 0, 0, INK);
+        } finally {
+            GL11.glPopMatrix();
+        }
         if (!banner.isEmpty()) {
-            fontRendererObj.drawString(clipped(banner, inner), leftContent(), bottom - 5 - textHeight(), bannerColor);
+            fontRendererObj.drawString(clipped(banner, inner), leftContent(), height - gap() - textHeight(), bannerColor);
+        }
+        if (scrollBottom != 0) {
+            int rail = rightContent() + 3;
+            GuiArtwork.rounded(rail, scrollTop, rail + 3, scrollBottom, 1, CARD);
+            GuiArtwork.rounded(rail, scrollThumbTop, rail + 3, scrollThumbBottom, 1, ACCENT);
         }
         for (Caption label : labels) {
             fontRendererObj.drawString(clipped(label.text, label.width), label.x, label.y, label.color);
         }
         for (GuiTextField box : boxes) box.drawTextBox();
         super.drawScreen(mouseX, mouseY, delta);
-        for (Icon icon : icons) {
-            GuiArtwork.rounded(icon.x - 2, icon.y - 2, icon.x + 18, icon.y + 18, 5, CARD);
-            net.minecraft.client.renderer.RenderHelper.enableGUIStandardItemLighting();
-            itemRender.renderItemAndEffectIntoGUI(fontRendererObj, mc.getTextureManager(), icon.stack, icon.x, icon.y);
-            net.minecraft.client.renderer.RenderHelper.disableStandardItemLighting();
-        }
-        if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent() && mouseY >= bottom - 6 - textHeight()
-                && mouseY <= bottom && fontRendererObj.getStringWidth(banner) > inner) {
+        for (Icon icon : icons) drawIcon(icon);
+        if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent()
+                && mouseY >= height - gap() - textHeight() && fontRendererObj.getStringWidth(banner) > inner) {
             tooltip(banner, mouseX, mouseY);
             return;
         }
         for (Icon icon : icons) {
-            if (mouseX >= icon.x && mouseX < icon.x + 16 && mouseY >= icon.y && mouseY < icon.y + 16) {
+            if (mouseX >= icon.x && mouseX < icon.x + iconSize() && mouseY >= icon.y && mouseY < icon.y + iconSize()) {
                 List<String> itemLines = icon.stack.getTooltip(mc.thePlayer, mc.gameSettings.advancedItemTooltips);
                 List<String> styledLines = new ArrayList<>();
                 for (int i = 0; i < itemLines.size(); i++) {
@@ -372,7 +428,7 @@ abstract class EventScreen extends GuiScreen {
         for (Object value : buttonList) {
             GuiButton button = (GuiButton) value;
             String tooltip = hints.get(button.id);
-            if (tooltip != null && mouseX >= button.xPosition && mouseX < button.xPosition + button.width
+            if (button.visible && tooltip != null && mouseX >= button.xPosition && mouseX < button.xPosition + button.width
                     && mouseY >= button.yPosition && mouseY < button.yPosition + button.height) {
                 tooltip(tooltip, mouseX, mouseY);
                 return;
@@ -388,6 +444,21 @@ abstract class EventScreen extends GuiScreen {
         }
     }
 
+    private void drawIcon(Icon icon) {
+        int size = iconSize();
+        GuiArtwork.rounded(icon.x - 3, icon.y - 3, icon.x + size + 3, icon.y + size + 3, 5, CARD);
+        net.minecraft.client.renderer.RenderHelper.enableGUIStandardItemLighting();
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(icon.x, icon.y, 0);
+            GL11.glScalef(size / 16F, size / 16F, 1);
+            itemRender.renderItemAndEffectIntoGUI(fontRendererObj, mc.getTextureManager(), icon.stack, 0, 0);
+        } finally {
+            GL11.glPopMatrix();
+            net.minecraft.client.renderer.RenderHelper.disableStandardItemLighting();
+        }
+    }
+
     private void tooltip(String message, int x, int y) {
         tooltip(wrap(message, Math.max(100, inner - 30)), x, y);
     }
@@ -397,7 +468,7 @@ abstract class EventScreen extends GuiScreen {
         int padding = 6;
         int maxLines = Math.max(1, (height - 2 * padding - 4) / lineHeight());
         if (lines.size() > maxLines) lines = lines.subList(0, maxLines);
-        int contentHeight = lines.size() * lineHeight() - 3;
+        int contentHeight = (lines.size() - 1) * lineHeight() + textHeight();
         int contentWidth = 0;
         for (String line : lines) contentWidth = Math.max(contentWidth, fontRendererObj.getStringWidth(line));
         int tooltipWidth = contentWidth + 2 * padding;
@@ -435,7 +506,7 @@ abstract class EventScreen extends GuiScreen {
     @Override
     protected void mouseClicked(int x, int y, int button) {
         if (busy()) return;
-        for (GuiTextField box : boxes) box.mouseClicked(x, y, button);
+        for (GuiTextField box : boxes) if (box.getVisible()) box.mouseClicked(x, y, button);
         super.mouseClicked(x, y, button);
     }
 
@@ -448,7 +519,7 @@ abstract class EventScreen extends GuiScreen {
         }
         if (busy() && code != Keyboard.KEY_ESCAPE) return;
         if (confirmation == null && (code == Keyboard.KEY_RETURN || code == Keyboard.KEY_NUMPADENTER) && enter()) return;
-        for (GuiTextField box : boxes) if (box.textboxKeyTyped(character, code)) return;
+        for (GuiTextField box : boxes) if (box.getVisible() && box.textboxKeyTyped(character, code)) return;
         super.keyTyped(character, code);
     }
 
@@ -479,11 +550,11 @@ abstract class EventScreen extends GuiScreen {
         private final int fullWidth;
         private final int textOffset;
 
-        ThemedField(FontRenderer font, int x, int y, int width) {
-            super(font, x + PADDING, y, width - 2 * PADDING, FIELD_HEIGHT);
+        ThemedField(FontRenderer font, int x, int y, int width, int height) {
+            super(font, x + PADDING, y, width - 2 * PADDING, height);
             fullX = x;
             fullWidth = width;
-            textOffset = Math.max(0, (FIELD_HEIGHT - font.FONT_HEIGHT) / 2);
+            textOffset = Math.max(0, (height - font.FONT_HEIGHT) / 2);
             setEnableBackgroundDrawing(false);
             setDisabledTextColour(MUTED);
         }
@@ -515,7 +586,7 @@ abstract class EventScreen extends GuiScreen {
         private boolean accent;
 
         FlatButton(int id, int x, int y, int width, String text, String details) {
-            super(id, x, y, width, details == null ? 18 : EventScreen.this.rowHeight(), text);
+            super(id, x, y, width, details == null ? EventScreen.this.buttonHeight() : EventScreen.this.rowHeight(), text);
             this.details = details;
         }
 
@@ -530,7 +601,7 @@ abstract class EventScreen extends GuiScreen {
             if (details != null) {
                 int titleY = details.isEmpty() ? centerY : yPosition + (height - 2 * textHeight() - 1) / 2;
                 fontRendererObj.drawString(displayString, xPosition + 7, titleY, INK);
-                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, titleY + lineHeight() - 2, MUTED);
+                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, titleY + textHeight() + 3, MUTED);
             } else {
                 int labelX = xPosition + (width - fontRendererObj.getStringWidth(displayString)) / 2;
                 fontRendererObj.drawString(displayString, labelX, centerY,

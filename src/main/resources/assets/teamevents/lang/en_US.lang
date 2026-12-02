@@ -373,3 +373,6 @@ teamevents.result.invalid_intervalSeconds=Enter a positive interval in seconds.
 teamevents.result.invalid_uniqueCertificate=Use the TeamEvents certificate item for unique serials.
 teamevents.result.team_full=The team has reached its member limit.
 teamevents.result.admin_cancelled=Cancelled by an administrator.
+teamevents.ui.previous_page=Previous
+teamevents.ui.next_page=Next
+teamevents.ui.progress_unlimited=Places taken · %s (unlimited)

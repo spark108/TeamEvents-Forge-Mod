@@ -30,23 +30,28 @@ final class ChoiceScreen extends EventScreen {
 
     @Override
     protected void layout() {
-        int y = top + 32;
-        for (int i = offset; i < choices.size() && y + 18 < bottom - 38; i++) {
+        int y = navigationY();
+        offset = Math.min(offset, Math.max(0, choices.size() - visibleRows()));
+        scrollIndicator(offset, visibleRows(), choices.size(), y, contentEnd);
+        for (int i = offset; i < choices.size() && y + buttonHeight() <= contentEnd; i++) {
             JsonObject row = object(choices.get(i));
             button(text(row, "name", text(row, "id", "")), leftContent(), y, inner, () -> {
                 open(parent);
                 selected.accept(row);
             });
-            y += 22;
+            y += buttonStep();
         }
-        button(tr("back"), leftContent(), bottom - 36, inner, () -> open(parent));
+        button(tr("back"), leftContent(), footerY(), inner, () -> open(parent));
+    }
+
+    private int visibleRows() {
+        return Math.max(1, Math.floorDiv(contentEnd - navigationY() - buttonHeight(), buttonStep()) + 1);
     }
 
     @Override
     protected void scroll(int lines) {
-        int visible = Math.max(1, (bottom - top - 69) / 22);
+        int visible = visibleRows();
         offset = Math.max(0, Math.min(choices.size() - visible, offset + lines));
         rebuild();
     }
 }
-

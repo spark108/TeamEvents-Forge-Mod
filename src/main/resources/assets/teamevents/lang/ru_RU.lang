@@ -373,3 +373,6 @@ teamevents.result.invalid_intervalSeconds=Укажите положительн�
 teamevents.result.invalid_uniqueCertificate=Для уникальных номеров нужен предмет «Сертификат TeamEvents».
 teamevents.result.team_full=В команде достигнут предел участников.
 teamevents.result.admin_cancelled=Отменено администратором.
+teamevents.ui.previous_page=Назад
+teamevents.ui.next_page=Далее
+teamevents.ui.progress_unlimited=Занято мест · %s (без лимита)

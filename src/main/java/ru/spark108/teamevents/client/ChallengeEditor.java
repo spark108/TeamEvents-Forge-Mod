@@ -65,6 +65,7 @@ final class ChallengeEditor extends EventScreen {
     private long revision = -1;
     private int index;
     private int controlY;
+    private int sectionScroll, maxSectionScroll;
     private boolean create;
 
     ChallengeEditor(EventNetwork network, Dashboard parent, String id, boolean create) {
@@ -97,15 +98,18 @@ final class ChallengeEditor extends EventScreen {
         cloneField = null;
         target = draft;
         int count = Section.values().length;
-        int buttonWidth = (inner - (count - 1) * 2) / count;
+        int columns = count / navigationRows();
+        int buttonWidth = (inner - (columns - 1) * gap()) / columns;
         for (int i = 0; i < count; i++) {
             Section selected = Section.values()[i];
-            GuiButton button = button(tr(selected.label), leftContent() + i * (buttonWidth + 2), top + 30,
-                    buttonWidth, () -> switchSection(selected));
+            int x = leftContent() + i % columns * (buttonWidth + gap());
+            int y = navigationY() + i / columns * buttonStep();
+            GuiButton button = button(tr(selected.label), x, y, buttonWidth, () -> switchSection(selected));
             if (selected == section) accent(button);
         }
-        controlY = top + 52;
+        controlY = contentTop - sectionScroll;
         if (draft != null) {
+            beginBody();
             switch (section) {
                 case GENERAL: basics(); break;
                 case TEXT: descriptions(); break;
@@ -117,13 +121,33 @@ final class ChallengeEditor extends EventScreen {
                 case RESULTS: management(); break;
                 default: break;
             }
+            int documentBottom = endBody();
+            maxSectionScroll = Math.max(0, documentBottom + sectionScroll - contentEnd);
+            if (sectionScroll > maxSectionScroll) {
+                sectionScroll = maxSectionScroll;
+                rebuild();
+                return;
+            }
+            int visibleHeight = contentEnd - contentTop;
+            scrollIndicator(sectionScroll, visibleHeight, visibleHeight + maxSectionScroll, contentTop, contentEnd);
         }
         int half = (inner - 4) / 2;
-        button(tr("back"), leftContent(), bottom - 36, half, () -> {
+        button(tr("back"), leftContent(), footerY(), half, () -> {
             parent.invalidated();
             open(parent);
         });
-        accent(button(tr("save"), leftContent() + half + 4, bottom - 36, half, draft == null ? null : this::save));
+        accent(button(tr("save"), leftContent() + half + 4, footerY(), half, draft == null ? null : this::save));
+    }
+
+    @Override protected int navigationRows() { return width < 540 ? 2 : 1; }
+
+    @Override
+    protected void scroll(int lines) {
+        int next = Math.max(0, Math.min(maxSectionScroll, sectionScroll + lines * lineHeight()));
+        if (sectionScroll == next) return;
+        remember();
+        sectionScroll = next;
+        rebuild();
     }
 
     private void basics() {
@@ -144,7 +168,7 @@ final class ChallengeEditor extends EventScreen {
 
     private void schedule() {
         select("period", 0, 1, "SINGLE", "DAILY", "WEEKLY", "MONTHLY", "INTERVAL");
-        controlY += 22;
+        controlY += buttonStep();
         row("openAt", Format.DATE, "closeAt", Format.DATE);
         row("intervalStart", Format.DATE, "intervalSeconds", Format.INTEGER);
         caption(tr("date_hint"), leftContent(), controlY + 3, inner, MUTED);
@@ -155,7 +179,7 @@ final class ChallengeEditor extends EventScreen {
         row("minMembershipSeconds", Format.INTEGER, null, null);
         select("submitter", 0, 2, "ANY_MEMBER", "LEADER_ONLY", "LEADER_SELECTED");
         select("recipient", 1, 2, "SUBMITTER", "LEADER", "ALL_MEMBERS", "MEMBERS_EXCEPT_SUBMITTER", "LEADER_CHOICE");
-        controlY += 23;
+        controlY += buttonStep();
         toggle("allowSolo", 0, 2);
         toggle("split", 1, 2);
     }
@@ -164,7 +188,7 @@ final class ChallengeEditor extends EventScreen {
         row("places", Format.INTEGER, "permission", Format.TEXT);
         toggle("stableRoster", 0, 2);
         toggle("lockNewMembers", 1, 2);
-        controlY += 22;
+        controlY += buttonStep();
         caption(tr("places_hint"), leftContent(), controlY + 3, inner, MUTED);
     }
 
@@ -174,14 +198,14 @@ final class ChallengeEditor extends EventScreen {
         visit(list, entries, condition);
         index = Math.min(index, Math.max(0, entries.size() - 1));
         Entry entry = entries.isEmpty() ? null : entries.get(index);
-        int cell = (inner - 8) / 5;
+        int cell = (inner - 4 * gap()) / 5;
         int x = leftContent();
-        button("‹", x, controlY, cell, index > 0 ? () -> moveEntry(-1) : null);
-        button(tr("entry", entry == null ? 0 : index + 1, entries.size()), x + cell + 2, controlY, cell, null);
-        button("›", x + (cell + 2) * 2, controlY, cell, index + 1 < entries.size() ? () -> moveEntry(1) : null);
-        button(tr("add"), x + (cell + 2) * 3, controlY, cell, () -> addEntry(list, entries.size(), condition));
-        button(tr("remove"), x + (cell + 2) * 4, controlY, cell, entry == null ? null : () -> removeEntry(entry));
-        controlY += 21;
+        button(tr("previous_page"), x, controlY, cell, index > 0 ? () -> moveEntry(-1) : null);
+        button(tr("entry", entry == null ? 0 : index + 1, entries.size()), x + cell + gap(), controlY, cell, null);
+        button(tr("next_page"), x + (cell + gap()) * 2, controlY, cell, index + 1 < entries.size() ? () -> moveEntry(1) : null);
+        button(tr("add"), x + (cell + gap()) * 3, controlY, cell, () -> addEntry(list, entries.size(), condition));
+        button(tr("remove"), x + (cell + gap()) * 4, controlY, cell, entry == null ? null : () -> removeEntry(entry));
+        controlY += buttonStep();
         if (entry == null) {
             caption(tr("empty"), x, controlY + 4, inner, MUTED);
             return;
@@ -199,20 +223,20 @@ final class ChallengeEditor extends EventScreen {
         toggle("exactNbt", 1, 4);
         toggle("uniqueCertificate", 2, 4);
         operation(tr("capture"), 3, 4, this::capture);
-        icon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)), right - 29, top + 5);
+        headingIcon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)));
     }
 
     private void editReward() {
         String type = text(target, "type", "ITEM");
         select("type", 0, "ITEM".equals(type) ? 2 : 1, "ITEM", "COMMAND", "CURRENCY", "POINTS", "EXPERIENCE");
         if ("ITEM".equals(type)) operation(tr("capture"), 1, 2, this::capture);
-        controlY += 20;
+        controlY += buttonStep();
         row("first", Format.INTEGER, "last", Format.INTEGER);
         switch (type) {
             case "ITEM":
                 row("amount", Format.INTEGER, "item", Format.TEXT);
                 row("metadata", Format.INTEGER, "nbt", Format.TEXT);
-                icon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)), right - 29, top + 5);
+                headingIcon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)));
                 break;
             case "CURRENCY":
                 row("amount", Format.INTEGER, "currency", Format.TEXT);
@@ -239,11 +263,11 @@ final class ChallengeEditor extends EventScreen {
         });
         operation(tr("export"), 1, 3, () -> run(Route.ADMIN_EXPORT, with("id", id)));
         operation(tr("certificate"), 2, 3, () -> run(Route.ADMIN_CERTIFICATE, with("id", id)));
-        controlY += 21;
+        controlY += buttonStep();
         operation(tr("enable"), 0, 3, () -> state(id, "ACTIVE"));
         operation(tr("pause"), 1, 3, () -> state(id, "PAUSED"));
         operation(tr("disable"), 2, 3, () -> state(id, "DISABLED"));
-        controlY += 21;
+        controlY += buttonStep();
         operation(tr("delete"), 0, 2, () -> confirmed(Route.ADMIN_DELETE, with("id", id),
                 tr("delete_confirm"), response -> {
                     if (EventNetwork.success(response)) {
@@ -253,11 +277,11 @@ final class ChallengeEditor extends EventScreen {
                 }));
         operation(tr("reset"), 1, 2, () -> confirmed(Route.ADMIN_RESET, with("id", id),
                 tr("reset_confirm"), this::showResult));
-        controlY += 22;
+        controlY += buttonStep();
         int fieldWidth = (inner - 8) / 2;
         caption(tr("clone_id"), leftContent(), controlY + 3, fieldWidth, MUTED);
-        controlY += 14;
-        cloneField = input(uncommitted.getOrDefault("cloneId", ""), leftContent(), controlY + 1, fieldWidth, 48);
+        controlY += fieldOffset();
+        cloneField = input(uncommitted.getOrDefault("cloneId", ""), leftContent(), controlY + (buttonHeight() - fieldHeight()) / 2, fieldWidth, 48);
         button(tr("clone"), leftContent() + fieldWidth + 5, controlY, fieldWidth, () -> {
             remember();
             JsonObject options = with("id", id);
@@ -293,7 +317,7 @@ final class ChallengeEditor extends EventScreen {
         int fieldWidth = second == null ? inner : (inner - 7) / 2;
         field(first, firstFormat, leftContent(), fieldWidth);
         if (second != null) field(second, secondFormat, leftContent() + fieldWidth + 6, fieldWidth);
-        controlY += 28;
+        controlY += fieldStep();
     }
 
     private void field(String key, Format format, int x, int width) {
@@ -303,7 +327,7 @@ final class ChallengeEditor extends EventScreen {
                 format == Format.MULTILINE || "nbt".equals(key) ? 8192 : "command".equals(key) ? 512 : 160;
         String value = text(target, key, format == Format.INTEGER || format == Format.DATE ? "0" : "");
         if (format == Format.MULTILINE) value = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "");
-        GuiTextField box = input(uncommitted.getOrDefault(key, value), x, controlY + 10, width - 2, limit);
+        GuiTextField box = input(uncommitted.getOrDefault(key, value), x, controlY + fieldOffset(), width - 2, limit);
         fields.put(key, new Field(box, format));
     }
 
@@ -327,13 +351,14 @@ final class ChallengeEditor extends EventScreen {
     }
 
     private void operation(String label, int col, int columns, Runnable action) {
-        int width = (inner - (columns - 1) * 3) / columns;
-        button(label, leftContent() + col * (width + 3), controlY, width, action);
+        int width = (inner - (columns - 1) * gap()) / columns;
+        button(label, leftContent() + col * (width + gap()), controlY, width, action);
     }
 
     private void switchSection(Section selected) {
         if (section == selected || !writeFields()) return;
         section = selected;
+        sectionScroll = 0;
         index = 0;
         rebuild();
     }
@@ -341,6 +366,7 @@ final class ChallengeEditor extends EventScreen {
     private void moveEntry(int step) {
         if (!writeFields()) return;
         index += step;
+        sectionScroll = 0;
         rebuild();
     }
 
@@ -348,6 +374,7 @@ final class ChallengeEditor extends EventScreen {
         if (!writeFields()) return;
         list.add(condition ? newCondition() : newReward());
         index = size;
+        sectionScroll = 0;
         rebuild();
     }
 
@@ -431,7 +458,14 @@ final class ChallengeEditor extends EventScreen {
                 }
             } catch (NumberFormatException | DateTimeParseException | ArithmeticException exception) {
                 result(entry.getValue().format == Format.DATE ? "invalid_date" : "invalid_number", false);
-                entry.getValue().input.setFocused(true);
+                GuiTextField input = entry.getValue().input;
+                if (!input.getVisible()) {
+                    int fieldStart = input.yPosition - fieldOffset();
+                    sectionScroll = Math.max(0, Math.min(maxSectionScroll, sectionScroll + fieldStart - contentTop));
+                    rebuild();
+                    input = fields.get(key).input;
+                }
+                input.setFocused(true);
                 return false;
             }
         }
@@ -519,4 +553,3 @@ final class ChallengeEditor extends EventScreen {
         return value;
     }
 }
-
