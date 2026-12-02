@@ -51,7 +51,7 @@ public enum Route {
     ADMIN_BACKUP(47, "admin.backup", false, ""),
     ADMIN_IMPORT(48, "admin.import", true, "id"),
     ADMIN_EXPORT(49, "admin.export", false, "id"),
-    ADMIN_CAPTURE(50, "admin.capture", false, ""),
+    ADMIN_CAPTURE(50, "admin.capture", false, "iconOnly"),
     ADMIN_CERTIFICATE(51, "admin.certificate", true, "id"),
     ADMIN_RELOAD(52, "admin.reload", true, ""),
     ADMIN_SYNC(53, "admin.sync", true, ""),
@@ -108,6 +108,7 @@ public enum Route {
             switch (name) {
                 case "onlineOnly":
                 case "conflictsOnly":
+                case "iconOnly":
                     if (!primitive.isBoolean()) return false;
                     break;
                 case "id":

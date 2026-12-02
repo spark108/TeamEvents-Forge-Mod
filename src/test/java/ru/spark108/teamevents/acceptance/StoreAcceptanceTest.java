@@ -344,13 +344,15 @@ public final class StoreAcceptanceTest {
     }
 
     @Test
-    public void editorPreservesMultilineTextAndItemTagsAfterRestart() throws Exception {
+    public void editorPreservesMultilineTextItemTagsAndIconVariantAfterRestart() throws Exception {
         JsonObject challenge = challenge("multiline", "INDIVIDUAL", "SINGLE", 0);
         String description = "Первая строка\n\nНовый абзац";
         String rules = "Соберите предметы.\nСдайте их через меню.";
         String tag = "{\n  display:{Name:\"Сертификат\"},\n  quality:2\n}";
         challenge.addProperty("description", description);
         challenge.addProperty("rules", rules);
+        challenge.addProperty("icon", "minecraft:wool");
+        challenge.addProperty("iconMetadata", 14);
         challenge.getAsJsonArray("conditions").get(0).getAsJsonObject().addProperty("nbt", tag);
         JsonObject reward = fields("type", "ITEM");
         reward.addProperty("item", "minecraft:paper");
@@ -364,8 +366,14 @@ public final class StoreAcceptanceTest {
         JsonObject saved = success(call(admin, "admin.get", id("multiline"))).getAsJsonObject("challenge");
         assertEquals(description, string(saved, "description"));
         assertEquals(rules, string(saved, "rules"));
+        assertEquals("minecraft:wool", string(saved, "icon"));
+        assertEquals(14, saved.get("iconMetadata").getAsInt());
         assertEquals(tag, string(saved.getAsJsonArray("conditions").get(0).getAsJsonObject(), "nbt"));
         assertEquals(tag, string(saved.getAsJsonArray("rewards").get(0).getAsJsonObject(), "nbt"));
+        JsonArray rows = success(call(alice, "list", new JsonObject())).getAsJsonArray("items");
+        assertEquals(14, rows.get(0).getAsJsonObject().get("iconMetadata").getAsInt());
+        JsonObject detail = success(call(alice, "info", id("multiline"))).getAsJsonObject("challenge");
+        assertEquals(14, detail.get("iconMetadata").getAsInt());
     }
 
     @Test

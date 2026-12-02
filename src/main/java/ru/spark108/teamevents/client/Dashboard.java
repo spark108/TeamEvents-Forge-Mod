@@ -301,7 +301,8 @@ final class Dashboard extends EventScreen {
             long places = number(item, "places", 0);
             String subtitle = join(name(text(item, "type", "")), name(text(item, "period", "")),
                     placesLabel(number(item, "occupied", 0), places), timeRemaining(number(item, "endsAt", 0)));
-            row(title, subtitle, text(item, "icon", ""), preview(item), y, () -> openChallenge(id));
+            row(title, subtitle, text(item, "icon", ""), (int) number(item, "iconMetadata", 0), preview(item), y, false,
+                    () -> openChallenge(id));
             y += rowStep();
         }
         emptyIfNeeded(y);
@@ -722,7 +723,8 @@ final class Dashboard extends EventScreen {
             String id = text(row, "id", "");
             String status = text(row, "status", "ACTIVE");
             boolean muted = !"ACTIVE".equals(status) && !"FULL".equals(status);
-            row(text(row, "title", id), join(id, name(text(row, "type", ""))), text(row, "icon", ""), "", y, muted,
+            row(text(row, "title", id), join(id, name(text(row, "type", ""))), text(row, "icon", ""),
+                    (int) number(row, "iconMetadata", 0), "", y, muted,
                     () -> open(new ChallengeEditor(network, this, id, false)));
             y += rowStep();
         }
@@ -865,17 +867,14 @@ final class Dashboard extends EventScreen {
     }
 
     private void row(String title, String subtitle, String item, int y, Runnable operation) {
-        row(title, subtitle, item, "", y, operation);
+        row(title, subtitle, item, 0, "", y, false, operation);
     }
 
-    private void row(String title, String subtitle, String item, String reward, int y, Runnable operation) {
-        row(title, subtitle, item, reward, y, false, operation);
-    }
-
-    private void row(String title, String subtitle, String item, String reward, int y, boolean muted, Runnable operation) {
+    private void row(String title, String subtitle, String item, int metadata, String reward, int y,
+                     boolean muted, Runnable operation) {
         int itemSpace = item.isEmpty() ? 0 : iconSize() + gap() + 6;
         rowButton(title, subtitle, reward, leftContent() + itemSpace, y, inner - itemSpace, muted, operation);
-        if (!item.isEmpty()) icon(item, 0, leftContent() + 3, y + (rowHeight() - iconSize()) / 2, muted);
+        if (!item.isEmpty()) icon(item, metadata, leftContent() + 3, y + (rowHeight() - iconSize()) / 2, muted);
     }
 
     private void emptyIfNeeded(int y) {

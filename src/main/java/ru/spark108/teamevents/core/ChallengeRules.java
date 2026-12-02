@@ -26,6 +26,7 @@ public final class ChallengeRules {
         challenge.addProperty("description", text(raw, "description", "", 2000));
         challenge.addProperty("rules", text(raw, "rules", "", 2000));
         challenge.addProperty("icon", item(raw, "icon", "minecraft:paper"));
+        challenge.addProperty("iconMetadata", number(raw, "iconMetadata", 0, 0, Short.MAX_VALUE));
         challenge.addProperty("category", text(raw, "category", "", 48));
         challenge.addProperty("type", choice(raw, "type", "INDIVIDUAL", "INDIVIDUAL", "TEAM"));
         String period = choice(raw, "period", "SINGLE", "SINGLE", "DAILY", "WEEKLY", "MONTHLY", "INTERVAL");

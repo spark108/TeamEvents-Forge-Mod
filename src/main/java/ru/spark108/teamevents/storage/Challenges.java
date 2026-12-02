@@ -293,6 +293,7 @@ final class Challenges {
         for (String field : new String[]{"id", "title", "type", "period", "category", "icon", "places", "revision"}) {
             row.add(field, challenge.get(field));
         }
+        row.addProperty("iconMetadata", number(challenge, "iconMetadata", 0, 0, Short.MAX_VALUE));
         row.addProperty("configuredStatus", challenge.get("status").getAsString());
         row.addProperty("periodId", period.key);
         row.addProperty("status", status);

@@ -99,7 +99,8 @@ public final class GameGateway implements Ports.Gateway {
                 case "admin.capture":
                     requirePlayer(actor);
                     JsonObject captured = result(true, "ok");
-                    captured.add("item", ItemConditions.capture(((EntityPlayerMP) sender).getHeldItem()));
+                    captured.add("item", ItemConditions.capture(((EntityPlayerMP) sender).getHeldItem(),
+                            flag(input, "iconOnly", false)));
                     response.accept(captured);
                     break;
                 case "admin.certificate":

@@ -32,15 +32,17 @@ final class ItemConditions {
 
     private ItemConditions() {}
 
-    static JsonObject capture(ItemStack stack) {
+    static JsonObject capture(ItemStack stack, boolean iconOnly) {
         if (stack == null) { throw new Failure("no_held_item"); }
         String id = Item.itemRegistry.getNameForObject(stack.getItem());
         if (id == null) { throw new Failure("invalid_item"); }
         JsonObject captured = new JsonObject();
         captured.addProperty("item", id);
-        captured.addProperty("metadata", stack.getItemDamage());
-        captured.addProperty("damage", stack.getItem().getMaxDamage(stack) > 0 ? stack.getItemDamage() : -1);
-        captured.addProperty("nbt", encodeTag(stack.getTagCompound()));
+        captured.addProperty("metadata", iconOnly ? Math.max(0, Math.min(Short.MAX_VALUE, stack.getItemDamage())) : stack.getItemDamage());
+        if (!iconOnly) {
+            captured.addProperty("damage", stack.getItem().getMaxDamage(stack) > 0 ? stack.getItemDamage() : -1);
+            captured.addProperty("nbt", encodeTag(stack.getTagCompound()));
+        }
         return captured;
     }
 

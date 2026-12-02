@@ -176,7 +176,11 @@ final class ChallengeEditor extends EventScreen {
     private void basics() {
         row("id", Format.TEXT, "title", Format.TEXT);
         if (!create) fields.get("id").input.setEnabled(false);
-        row("category", Format.TEXT, "icon", Format.TEXT);
+        int half = (inner - gap()) / 2;
+        field("category", Format.TEXT, leftContent(), half);
+        itemPicker("icon", rightContent() - half, half, () -> capture(true));
+        controlY += fieldStep();
+        headingIcon(text(draft, "icon", ""), (int) number(draft, "iconMetadata", 0));
         row("priority", Format.INTEGER, null, null);
         select("type", 0, 3, "INDIVIDUAL", "TEAM");
         select("status", 1, 3, "DRAFT", "ACTIVE", "PAUSED", "DISABLED");
@@ -372,17 +376,19 @@ final class ChallengeEditor extends EventScreen {
     }
 
     private void itemRow(String quantity) {
-        String label = tr("capture");
-        int available = inner - 2 * gap();
-        int captureWidth = Math.min(available / 3, fontRendererObj.getStringWidth(label) + 16);
-        int quantityWidth = Math.min(110, available / 4);
-        int itemWidth = available - captureWidth - quantityWidth;
-        int x = leftContent();
-        field("item", Format.TEXT, x, itemWidth);
-        button(label, x + itemWidth + gap(), controlY + fieldOffset() + (fieldHeight() - buttonHeight()) / 2,
-                captureWidth, this::capture);
+        int quantityWidth = Math.min(110, (inner - 2 * gap()) / 4);
+        itemPicker("item", leftContent(), inner - gap() - quantityWidth, () -> capture(false));
         field(quantity, Format.INTEGER, rightContent() - quantityWidth, quantityWidth);
-        controlY += fieldOffset() + fieldHeight() + gap();
+        controlY += fieldStep();
+    }
+
+    private void itemPicker(String key, int x, int width, Runnable capture) {
+        String label = tr("capture");
+        int captureWidth = Math.min(width / 2, textWidth(label) + 16);
+        int fieldWidth = width - captureWidth - gap();
+        field(key, Format.TEXT, x, fieldWidth);
+        button(label, x + fieldWidth + gap(), controlY + fieldOffset() + (fieldHeight() - buttonHeight()) / 2,
+                captureWidth, capture);
     }
 
     private void field(String key, Format format, int x, int width) {
@@ -474,18 +480,25 @@ final class ChallengeEditor extends EventScreen {
         });
     }
 
-    private void capture() {
+    private void capture(boolean icon) {
         if (!writeFields()) return;
         JsonObject itemTarget = target;
-        request(Route.ADMIN_CAPTURE, new JsonObject(), response -> {
+        JsonObject options = new JsonObject();
+        if (icon) options.addProperty("iconOnly", true);
+        request(Route.ADMIN_CAPTURE, options, response -> {
             if (!EventNetwork.success(response)) return;
             JsonObject snapshot = object(response, "item");
-            itemTarget.addProperty("item", text(snapshot, "item", ""));
-            itemTarget.addProperty("metadata", number(snapshot, "metadata", 0));
-            itemTarget.addProperty("nbt", text(snapshot, "nbt", ""));
-            if (section == Section.CONDITIONS) {
-                itemTarget.addProperty("damage", number(snapshot, "damage", -1));
-                clearUnsupportedSerial(itemTarget);
+            if (icon) {
+                itemTarget.addProperty("icon", text(snapshot, "item", ""));
+                itemTarget.addProperty("iconMetadata", number(snapshot, "metadata", 0));
+            } else {
+                itemTarget.addProperty("item", text(snapshot, "item", ""));
+                itemTarget.addProperty("metadata", number(snapshot, "metadata", 0));
+                itemTarget.addProperty("nbt", text(snapshot, "nbt", ""));
+                if (section == Section.CONDITIONS) {
+                    itemTarget.addProperty("damage", number(snapshot, "damage", -1));
+                    clearUnsupportedSerial(itemTarget);
+                }
             }
             rebuild();
         });
@@ -569,6 +582,9 @@ final class ChallengeEditor extends EventScreen {
                 input.setFocused(true);
                 return false;
             }
+        }
+        if (updates.has("icon") && !text(updates, "icon", "").equals(text(target, "icon", ""))) {
+            target.addProperty("iconMetadata", 0);
         }
         for (Map.Entry<String, JsonElement> update : updates.entrySet()) target.add(update.getKey(), update.getValue());
         if (section == Section.CONDITIONS && updates.has("item")) clearUnsupportedSerial(target);

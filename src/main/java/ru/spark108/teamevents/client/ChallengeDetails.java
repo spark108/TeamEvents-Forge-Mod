@@ -65,7 +65,7 @@ final class ChallengeDetails {
         addRequirements(challenge, "conditions", required);
         String icon = text(challenge, "icon", "");
         if (icon.isEmpty() && !required.isEmpty()) screen.headingIcon(required.get(0).stack);
-        else screen.headingIcon(icon, 0);
+        else screen.headingIcon(icon, (int) number(challenge, "iconMetadata", 0));
         String inventory = flag(detail, "hasItems", false) ? tr("detail_items_ready") : "";
         narrative.section(tr("conditions"), inventory, required);
         if (!ranked) {
