@@ -40,14 +40,14 @@ final class Submissions {
         long occupied = challenges.occupied(id, period.key);
         long next = challenges.nextPlace(challenge, period);
         String status = ChallengeRules.status(challenge, period, clock.millis(), occupied);
-        JsonObject team = teams.resolve(actor, external, false);
+        JsonObject team = Teams.unavailable(external) ? null : teams.resolve(actor, external, false);
         boolean completed = participantLocked(id, period.key, actor.id.toString());
         String reason = reason(actor, challenge, period, team, status);
         JsonObject out = challenges.summary(challenge, period, status, occupied, next, completed);
         out.addProperty("ok", true);
         out.addProperty("code", "ok");
         out.add("challenge", Challenges.publicChallenge(challenge));
-        out.add("team", team);
+        if (team != null) out.add("team", team);
         out.addProperty("eligible", reason == null);
         out.addProperty("reason", reason == null ? "" : reason);
         return out;
@@ -96,6 +96,7 @@ final class Submissions {
         out.add("team", team);
         out.addProperty("place", place);
         out.addProperty("period", period.key);
+        out.addProperty("endsAt", Challenges.endsAt(challenge, period));
         sql.update("INSERT INTO submission_operations(id,player_uuid,request_id,challenge_id,period_key,state,changed_at,payload) "
                         + "VALUES (?,?,?,?,?,?,?,?)", token, player, requestId.toString(), id,
                 period.key, "PREPARED", clock.millis(), out.toString());
@@ -110,6 +111,7 @@ final class Submissions {
         if (!"TEAM".equals(challenge.get("type").getAsString())) {
             return participantLocked(id, period.key, player) ? "participant_locked" : null;
         }
+        if (team == null) return "team_provider_unavailable";
         String teamId = team.get("id").getAsString();
         JsonArray members = team.getAsJsonArray("members");
         if (members.size() < challenge.get("minimumMembers").getAsInt()
@@ -353,5 +355,6 @@ final class Submissions {
         }
     }
 }
+
 
 

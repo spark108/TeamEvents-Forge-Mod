@@ -40,7 +40,7 @@ final class Sql implements AutoCloseable {
 
     Sql(String url, String user, String password, Path backups) throws Exception {
         sqlite = url.startsWith("jdbc:sqlite:");
-        if (!sqlite && !url.startsWith("jdbc:mysql:")) throw new IllegalArgumentException("Invalid database type");
+        if (!sqlite && !url.startsWith("jdbc:mysql:") && !url.startsWith("jdbc:mariadb:")) throw new IllegalArgumentException("Invalid database type");
         this.backups = backups;
         try {
             if (sqlite) openSqlite(url);
@@ -69,8 +69,8 @@ final class Sql implements AutoCloseable {
             url = "jdbc:sqlite:" + path;
         }
         connection = DriverManager.getConnection(url);
-        update("PRAGMA busy_timeout = 5000");
         try (Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA busy_timeout = 5000");
             statement.execute("PRAGMA journal_mode = WAL");
             statement.execute("PRAGMA synchronous = FULL");
             statement.execute("PRAGMA foreign_keys = ON");
@@ -78,11 +78,8 @@ final class Sql implements AutoCloseable {
     }
 
     private void openMysql(String url, String user, String password) throws Exception {
-        try {
-            Class.forName("com.mysql.cj.jdbc.Driver");
-        } catch (ClassNotFoundException exception) {
-            Class.forName("com.mysql.jdbc.Driver");
-        }
+        if (url.startsWith("jdbc:mysql:")) url = "jdbc:mariadb:" + url.substring("jdbc:mysql:".length());
+        Class.forName("org.mariadb.jdbc.Driver");
         connection = DriverManager.getConnection(url, user, password);
         String database = connection.getCatalog();
         if (database == null || database.isEmpty()) throw new SQLException("TeamEvents database name required");
@@ -267,7 +264,7 @@ final class Sql implements AutoCloseable {
     private void writeTable(JsonWriter writer, String table) throws SQLException, IOException {
         writer.name(table).beginArray();
         try (Statement statement = connection.createStatement()) {
-            if (!sqlite) statement.setFetchSize(Integer.MIN_VALUE);
+            if (!sqlite) statement.setFetchSize(256);
             try (ResultSet rows = statement.executeQuery("SELECT * FROM " + table)) {
                 ResultSetMetaData columns = rows.getMetaData();
                 while (rows.next()) {
@@ -306,4 +303,7 @@ final class Sql implements AutoCloseable {
         T read(ResultSet row) throws SQLException;
     }
 }
+
+
+
 

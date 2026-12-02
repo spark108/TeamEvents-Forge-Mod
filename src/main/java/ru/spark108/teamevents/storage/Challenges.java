@@ -251,10 +251,13 @@ final class Challenges {
         row.addProperty("availablePlaces", cap == 0 ? -1 : Math.max(0, cap - occupied));
         row.addProperty("completed", completed);
         row.addProperty("nextPlace", next);
-        long end = challenge.get("closeAt").getAsLong();
-        if (end == 0 || period.ends != 0 && period.ends < end) end = period.ends;
-        row.addProperty("endsAt", end);
+        row.addProperty("endsAt", endsAt(challenge, period));
         row.add("rewards", publicRewards(rewards(challenge, next)));
         return row;
+    }
+
+    static long endsAt(JsonObject challenge, Period period) {
+        long end = challenge.get("closeAt").getAsLong();
+        return end == 0 || period.ends != 0 && period.ends < end ? period.ends : end;
     }
 }

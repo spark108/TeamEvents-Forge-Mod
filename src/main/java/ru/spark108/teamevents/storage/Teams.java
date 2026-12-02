@@ -127,7 +127,12 @@ final class Teams {
         return found;
     }
 
+    static boolean unavailable(JsonObject external) {
+        return external != null && "UNAVAILABLE".equals(text(external, "source", "", 12));
+    }
+
     JsonObject resolve(Actor actor, JsonObject external, boolean sync) throws SQLException {
+        require(!unavailable(external), "team_provider_unavailable");
         if (external != null) {
             if ("SOLO".equals(text(external, "source", "", 12))) return solo(actor);
             JsonObject team = normalizeExternal(actor, external);
@@ -473,3 +478,4 @@ final class Teams {
         sql.update("UPDATE teams SET revision = revision + 1 WHERE id = ?", id);
     }
 }
+

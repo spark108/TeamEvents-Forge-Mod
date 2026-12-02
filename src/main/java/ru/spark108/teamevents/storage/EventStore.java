@@ -87,7 +87,8 @@ public final class EventStore implements Store {
         if (action.startsWith("admin.")) return admin(actor, action, input);
         switch (action) {
             case "list":
-                return challenges.list(actor, input, teams.resolve(actor, external, false), submissions, false);
+                return challenges.list(actor, input, Teams.unavailable(external) ? null : teams.resolve(actor, external, false),
+                        submissions, false);
             case "info":
                 return submissions.info(actor, input, external);
             case "top":
@@ -326,3 +327,4 @@ public final class EventStore implements Store {
         }
     }
 }
+
