@@ -3,6 +3,7 @@ package ru.spark108.teamevents.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiPlayerInfo;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.network.NetHandlerPlayClient;
@@ -442,7 +443,8 @@ final class Dashboard extends EventScreen {
             }
             String title = join(teamDisplayName(team, ""), tr("team_member_count", roster.size()));
             caption(title, leftContent(), contentTop, inner, INK);
-            teamRoster.layout(this, roster, contentTop + lineHeight(), leader ? member -> manageMember(member, localTeam) : null);
+            teamRoster.layout(this, roster, contentTop + lineHeight(),
+                    leader ? (member, anchor) -> manageMember(member, anchor, localTeam) : null);
         } else {
             emptyTeamLayout(flag(data, "localMembership", true));
         }
@@ -503,7 +505,7 @@ final class Dashboard extends EventScreen {
         return false;
     }
 
-    private void manageMember(PlayerRoster.Member member, boolean localTeam) {
+    private void manageMember(PlayerRoster.Member member, GuiButton anchor, boolean localTeam) {
         Map<String, Runnable> actions = new LinkedHashMap<>();
         actions.put(tr("select_submitter"), () -> nominate(Route.SELECT, "select_submitter", member.id));
         actions.put(tr("select_recipient"), () -> nominate(Route.RECIPIENT, "select_recipient", member.id));
@@ -513,7 +515,7 @@ final class Dashboard extends EventScreen {
             actions.put(tr("kick"), () -> ask(tr("team_kick_confirm", member.name),
                     () -> mutate(Route.KICK, with("player", member.id))));
         }
-        chooseTeamAction(member.name, actions);
+        showDropdown(anchor, actions);
     }
 
     private void nominate(Route route, String title, String player) {

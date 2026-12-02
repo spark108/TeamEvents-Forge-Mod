@@ -62,6 +62,7 @@ abstract class EventScreen extends GuiScreen {
     private int bannerColor = MUTED;
     private Request pending;
     private Confirmation confirmation;
+    private Dropdown dropdown;
     private ScrollTrack scrollTrack;
     private int scrollRail;
     private IntConsumer scrollTo;
@@ -129,6 +130,33 @@ abstract class EventScreen extends GuiScreen {
         }
     }
 
+    private static final class Dropdown {
+        final GuiButton anchor;
+        final List<Map.Entry<String, Runnable>> items;
+        final int left, top, width, rowHeight, padding;
+
+        Dropdown(GuiButton anchor, Map<String, Runnable> items, int left, int top, int width, int rowHeight, int padding) {
+            this.anchor = anchor;
+            this.items = new ArrayList<>(items.entrySet());
+            this.left = left;
+            this.top = top;
+            this.width = width;
+            this.rowHeight = rowHeight;
+            this.padding = padding;
+        }
+
+        int bottom() { return top + 2 * padding + rowHeight * items.size(); }
+
+        boolean contains(int x, int y) {
+            return x >= left && x < left + width && y >= top && y < bottom();
+        }
+
+        int itemAt(int y) {
+            int relativeY = y - top - padding;
+            return relativeY >= 0 && relativeY < rowHeight * items.size() ? relativeY / rowHeight : -1;
+        }
+    }
+
     EventScreen(EventNetwork network) {
         this.network = network;
     }
@@ -175,6 +203,7 @@ abstract class EventScreen extends GuiScreen {
     void invalidated() {}
 
     final void rebuild() {
+        dropdown = null;
         buttonList.clear();
         actions.clear();
         boxes.clear();
@@ -360,13 +389,27 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void memberCard(String player, String role, boolean leader, LemonTabRanks.Rank rank,
-                          int x, int y, int width, int height, Runnable action) {
+                          int x, int y, int width, int height, Consumer<GuiButton> action) {
         int id = actions.size();
         String label = clipped(player, width - TeamMemberButton.textInset(height) - 7);
         GuiButton button = new TeamMemberButton(id, x, y, width, height, player, label, role, leader,
                 fontRendererObj, rank, this::busy);
-        addButton(button, action);
+        addButton(button, action == null ? null : () -> action.accept(button));
         if (!label.equals(player)) hints.put(id, role.isEmpty() ? player : player + "  •  " + role);
+    }
+
+    final void showDropdown(GuiButton anchor, Map<String, Runnable> items) {
+        int padding = Math.max(4, gap() / 2);
+        int rowHeight = textHeight() + 2 * padding + 2;
+        int menuWidth = 0;
+        for (String label : items.keySet()) menuWidth = Math.max(menuWidth, textWidth(label));
+        menuWidth = Math.min(inner, menuWidth + 4 * padding);
+        int left = Math.min(anchor.xPosition, rightContent() - menuWidth);
+        int menuHeight = items.size() * rowHeight + 2 * padding;
+        int below = anchor.yPosition + anchor.height + padding;
+        int above = anchor.yPosition - padding - menuHeight;
+        int top = below + menuHeight <= contentEnd ? below : Math.max(contentTop, above);
+        dropdown = new Dropdown(anchor, items, left, top, menuWidth, rowHeight, padding);
     }
 
     private void addButton(GuiButton button, Runnable action) {
@@ -504,6 +547,10 @@ abstract class EventScreen extends GuiScreen {
         for (TextArea area : textAreas) area.draw();
         super.drawScreen(mouseX, mouseY, delta);
         for (Icon icon : icons) drawIcon(icon);
+        if (dropdown != null) {
+            drawDropdown(mouseX, mouseY);
+            if (dropdown.contains(mouseX, mouseY)) return;
+        }
         if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent()
                 && mouseY >= frameBottom - gap() - textHeight() && mouseY < frameBottom
                 && fontRendererObj.getStringWidth(banner) > inner) {
@@ -553,6 +600,35 @@ abstract class EventScreen extends GuiScreen {
         } finally {
             GL11.glPopMatrix();
             net.minecraft.client.renderer.RenderHelper.disableStandardItemLighting();
+        }
+    }
+
+    private void drawDropdown(int mouseX, int mouseY) {
+        Dropdown menu = dropdown;
+        int hovered = menu.contains(mouseX, mouseY) ? menu.itemAt(mouseY) : -1;
+        int textBudget = menu.width - 4 * menu.padding;
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT);
+        try {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GuiArtwork.surface(menu.left, menu.top, menu.left + menu.width, menu.bottom(), 6,
+                    PAPER | 0xFF000000, GuiArtwork.TABLE_OUTLINE);
+            for (int i = 0; i < menu.items.size(); i++) {
+                int y = menu.top + menu.padding + i * menu.rowHeight;
+                if (i == hovered) {
+                    GuiArtwork.rounded(menu.left + menu.padding, y, menu.left + menu.width - menu.padding,
+                            y + menu.rowHeight, 4, LINE);
+                }
+                String label = menu.items.get(i).getKey();
+                fontRendererObj.drawString(clipped(label, textBudget), menu.left + 2 * menu.padding,
+                        y + (menu.rowHeight - textHeight()) / 2, INK);
+            }
+        } finally {
+            GL11.glPopAttrib();
+        }
+        if (hovered >= 0) {
+            String label = menu.items.get(hovered).getKey();
+            if (textWidth(label) > textBudget) tooltip(label, mouseX, mouseY);
         }
     }
 
@@ -608,6 +684,20 @@ abstract class EventScreen extends GuiScreen {
     @Override
     protected void mouseClicked(int x, int y, int button) {
         if (busy()) return;
+        if (dropdown != null) {
+            Dropdown active = dropdown;
+            if (active.contains(x, y)) {
+                int item = active.itemAt(y);
+                if (button == 0 && item >= 0) {
+                    dropdown = null;
+                    active.anchor.func_146113_a(mc.getSoundHandler());
+                    active.items.get(item).getValue().run();
+                }
+                return;
+            }
+            dropdown = null;
+            if (button == 0 && active.anchor.mousePressed(mc, x, y)) return;
+        }
         for (GuiTextField box : boxes) if (box.getVisible()) box.mouseClicked(x, y, button);
         for (TextArea area : textAreas) area.mouseDown(x, y, button);
         if (button == 0 && onScrollTrack(x, y)) {
@@ -638,6 +728,10 @@ abstract class EventScreen extends GuiScreen {
 
     @Override
     protected void keyTyped(char character, int code) {
+        if (code == Keyboard.KEY_ESCAPE && dropdown != null) {
+            dropdown = null;
+            return;
+        }
         if (code == Keyboard.KEY_ESCAPE && confirmation != null) {
             confirmation = null;
             rebuild();
@@ -655,6 +749,7 @@ abstract class EventScreen extends GuiScreen {
         super.handleMouseInput();
         int delta = Mouse.getEventDWheel();
         if (delta == 0 || busy() || confirmation != null) return;
+        dropdown = null;
         int direction = delta > 0 ? -1 : 1;
         int x = Mouse.getEventX() * width / mc.displayWidth;
         int y = height - Mouse.getEventY() * height / mc.displayHeight - 1;

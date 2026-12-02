@@ -1,11 +1,12 @@
 package ru.spark108.teamevents.client;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiButton;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** Shared LemonTab-style roster for the team and invitation screens. */
 final class PlayerRoster {
@@ -38,7 +39,7 @@ final class PlayerRoster {
     }
     boolean ranksChanged() { return rankRevision != ranks.revision(); }
 
-    void layout(EventScreen screen, List<Member> people, int top, Consumer<Member> selected) {
+    void layout(EventScreen screen, List<Member> people, int top, BiConsumer<Member, GuiButton> selected) {
         Minecraft client = Minecraft.getMinecraft();
         rankRevision = ranks.revision();
         List<Card> cards = new ArrayList<>();
@@ -74,7 +75,7 @@ final class PlayerRoster {
                 String role = member.role.isEmpty() ? "" : EventScreen.name(member.role);
                 screen.memberCard(member.name, role, "LEADER".equals(member.role), card.rank,
                         screen.leftContent() + col * (cardWidth + gap), y, cardWidth, cardHeight,
-                        selected == null ? null : () -> selected.accept(member));
+                        selected == null ? null : anchor -> selected.accept(member, anchor));
             }
         }
     }

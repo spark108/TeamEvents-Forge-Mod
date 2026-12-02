@@ -32,7 +32,7 @@ final class InvitePlayersScreen extends EventScreen {
         shown = onlineNames.get();
         List<PlayerRoster.Member> people = new ArrayList<>();
         for (String name : shown) people.add(new PlayerRoster.Member("", name, ""));
-        roster.layout(this, people, contentTop, member -> {
+        roster.layout(this, people, contentTop, (member, anchor) -> {
             open(parent);
             invite.accept(member.name);
         });
