@@ -4,7 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiPlayerInfo;
 import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.client.network.NetHandlerPlayClient;
+import net.minecraft.util.EnumChatFormatting;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
 
@@ -16,6 +19,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 
 import static ru.spark108.teamevents.network.ViewData.array;
@@ -421,7 +426,12 @@ final class Dashboard extends EventScreen {
             actions.put(tr("team_create"), () -> singleField(Route.CREATE_TEAM, "team_create", "team_name_input", "name"));
         }
         if (leader && localTeam) {
-            actions.put(tr("invite_action"), () -> singleField(Route.INVITE, "invite_action", "player", "player"));
+            actions.put(tr("invite_action"), () -> open(new ChoiceScreen(network, this, tr("team_invite_online"),
+                    this::onlineInviteChoices, choice -> {
+                        JsonObject options = with("player", text(choice, "name", ""));
+                        options.addProperty("onlineOnly", true);
+                        mutate(Route.INVITE, options);
+                    })));
         }
         if (invitations.size() > 0) {
             actions.put(tr("team_invitations", invitations.size()), () -> chooseInvite(invitations));
@@ -562,6 +572,24 @@ final class Dashboard extends EventScreen {
             actions.put(tr("decline"), () -> mutate(Route.DECLINE, options));
             chooseTeamAction(text(invite, "name", ""), actions);
         }));
+    }
+
+    private JsonArray onlineInviteChoices() {
+        JsonArray choices = new JsonArray();
+        NetHandlerPlayClient connection = mc.getNetHandler();
+        if (connection == null || mc.thePlayer == null) return choices;
+        Set<String> teammates = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        teammates.add(mc.thePlayer.getCommandSenderName());
+        for (JsonElement entry : array(object(data, "team"), "members")) {
+            teammates.add(text(object(entry), "name", ""));
+        }
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Object entry : connection.playerInfoList) {
+            String name = EnumChatFormatting.getTextWithoutFormattingCodes(((GuiPlayerInfo) entry).name);
+            if (name != null && !name.isEmpty() && !teammates.contains(name)) names.add(name);
+        }
+        for (String name : names) choices.add(with("name", name));
+        return choices;
     }
 
     private JsonObject teamOptions() {

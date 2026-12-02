@@ -20,7 +20,7 @@ public enum Route {
     HISTORY_DETAILS(8, "history.details", false, "submissionId"),
     TEAM(10, "team.info", false, "teamId"),
     CREATE_TEAM(11, "team.create", true, "name"),
-    INVITE(12, "team.invite", true, "player"),
+    INVITE(12, "team.invite", true, "player:onlineOnly"),
     ACCEPT(13, "team.accept", true, "teamId"),
     DECLINE(14, "team.decline", true, "teamId"),
     LEAVE(15, "team.leave", true, ""),
@@ -102,6 +102,9 @@ public enum Route {
                 continue;
             }
             switch (name) {
+                case "onlineOnly":
+                    if (!primitive.isBoolean()) return false;
+                    break;
                 case "id":
                 case "newId":
                     if (!string(primitive, 48) || !primitive.getAsString().matches("[a-z0-9_-]{1,48}")) return false;

@@ -186,6 +186,9 @@ public final class GameGateway implements Ports.Gateway {
         TeamSelection selection = actor.player && needsTeam(action)
                 ? preselectTeam(actor.id, input, action) : TeamSelection.NONE;
         JsonObject observed = findTarget(action, input);
+        if ("team.invite".equals(action) && flag(input, "onlineOnly", false) && observed == null) {
+            throw new Failure("offline");
+        }
         query(store -> {
             if (!actor.rewards && "admin.clone".equals(action)) {
                 JsonObject original = store.execute(actor, "admin.get", input, null);
