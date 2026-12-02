@@ -10,7 +10,6 @@ import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTSizeTracker;
 import ru.spark108.teamevents.item.ChallengeCertificate;
 
 import java.io.ByteArrayOutputStream;
@@ -28,8 +27,8 @@ import static ru.spark108.teamevents.game.GameValues.*;
 
 final class ItemConditions {
     private static final String NBT_BINARY_PREFIX = "nbt64:";
-    private static final int MAX_NBT_TEXT = 8192;
-    private static final int MAX_ITEMS = 64;
+    private static final int MAX_NBT_TEXT = 4096;
+    private static final int MAX_ITEMS = 32;
 
     private ItemConditions() {}
 
@@ -40,7 +39,7 @@ final class ItemConditions {
         JsonObject captured = new JsonObject();
         captured.addProperty("item", id);
         captured.addProperty("metadata", stack.getItemDamage());
-        captured.addProperty("damage", stack.isItemStackDamageable() ? stack.getItemDamage() : -1);
+        captured.addProperty("damage", stack.getItem().getMaxDamage(stack) > 0 ? stack.getItemDamage() : -1);
         captured.addProperty("nbt", encodeTag(stack.getTagCompound()));
         return captured;
     }
@@ -67,9 +66,9 @@ final class ItemConditions {
         try {
             if (value.startsWith(NBT_BINARY_PREFIX)) {
                 byte[] compressed = Base64.getDecoder().decode(value.substring(NBT_BINARY_PREFIX.length()));
-                return CompressedStreamTools.func_152457_a(compressed, new NBTSizeTracker(128 * 1024));
+                return BinaryNbt.decode(compressed);
             }
-            checkDepth(value);
+            checkDepth(value, false);
             NBTBase parsed = JsonToNBT.func_150315_a(value);
             if (parsed instanceof NBTTagCompound) { return (NBTTagCompound) parsed; }
         } catch (Exception invalid) {
@@ -78,7 +77,7 @@ final class ItemConditions {
         throw new Failure("invalid_nbt");
     }
 
-    static void checkDepth(String text) {
+    static void checkDepth(String text, boolean singleQuotes) {
         int depth = 0;
         char quote = 0;
         for (int i = 0; i < text.length(); i++) {
@@ -89,18 +88,19 @@ final class ItemConditions {
                 } else if (next == quote) {
                     quote = 0;
                 }
-            } else if (next == '"' || next == '\'') {
+            } else if (next == '"' || (singleQuotes && next == '\'')) {
                 quote = next;
             } else if (next == '{' || next == '[') {
                 if (++depth > 32) { throw new Failure("invalid_nbt"); }
             } else if (next == '}' || next == ']') {
-                depth--;
+                if (--depth < 0) { throw new Failure("invalid_nbt"); }
             }
         }
+        if (depth != 0 || quote != 0) { throw new Failure("invalid_nbt"); }
     }
 
     static Item resolve(String id) {
-        if (id.length() > 160 || !id.matches("[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+")) {
+        if (id.length() > 128 || !id.matches("[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+")) {
             throw new Failure("invalid_item");
         }
         if (!Item.itemRegistry.containsKey(id)) { throw new Failure("invalid_item"); }
@@ -138,7 +138,7 @@ final class ItemConditions {
         long damage = number(condition, "damage", -1);
         boolean consume = flag(condition, "consume", true);
         boolean unique = flag(condition, "uniqueCertificate", false);
-        if (amount < 1 || amount > 1_000_000 || metadata < -1 || metadata > Short.MAX_VALUE
+        if (amount < 1 || amount > 2304 || metadata < -1 || metadata > Short.MAX_VALUE
                 || damage < -1 || damage > Short.MAX_VALUE
                 || (unique && (!ChallengeCertificate.REGISTRY_ID.equals(id) || !consume))) {
             throw new Failure("invalid_condition");
@@ -187,7 +187,7 @@ final class ItemConditions {
 
         boolean matches(ItemStack stack) {
             if (stack.getItem() != item || (metadata >= 0 && stack.getItemDamage() != metadata)
-                    || (damage >= 0 && (!stack.isItemStackDamageable() || stack.getItemDamage() != damage))) {
+                    || (damage >= 0 && (stack.getItem().getMaxDamage(stack) <= 0 || stack.getItemDamage() != damage))) {
                 return false;
             }
             if (exact) { return Objects.equals(nbt, stack.getTagCompound()); }
@@ -218,6 +218,15 @@ final class ItemConditions {
             inventory.markDirty();
         }
     }
+
+    static Removal plan(InventoryPlayer inventory, List<Requirement> requirements, String eventId) {
+        ItemStack[] combined = new ItemStack[inventory.mainInventory.length + inventory.armorInventory.length];
+        System.arraycopy(inventory.mainInventory, 0, combined, 0, inventory.mainInventory.length);
+        System.arraycopy(inventory.armorInventory, 0, combined, inventory.mainInventory.length,
+                inventory.armorInventory.length);
+        return plan(combined, requirements, eventId);
+    }
+
 
     /**
      * Allocate stack quantities across overlapping conditions. A later exact match can replace a

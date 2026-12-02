@@ -8,8 +8,10 @@ import net.minecraft.world.storage.ISaveHandler;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 final class PlayerPersistence {
     private static final String MARKER = "TeamEventsLastOperation";
@@ -29,14 +31,24 @@ final class PlayerPersistence {
         Path world = handler.getWorldDirectory().toPath();
         Path playerFile = world.resolve("playerdata").resolve(player.getUniqueID() + ".dat");
         verify(read(playerFile), operation);
+        flush(playerFile);
         if (!player.mcServer.isDedicatedServer()
                 && player.getCommandSenderName().equals(player.mcServer.getServerOwner())) {
             NBTTagCompound snapshot = new NBTTagCompound();
             player.writeToNBT(snapshot);
             handler.saveWorldInfoWithPlayer(overworld.getWorldInfo(), snapshot);
-            verify(read(world.resolve("level.dat")).getCompoundTag("Data").getCompoundTag("Player"), operation);
+            Path level = world.resolve("level.dat");
+            verify(read(level).getCompoundTag("Data").getCompoundTag("Player"), operation);
+            flush(level);
         }
     }
+
+    private static void flush(Path file) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
 
     private static NBTTagCompound read(Path file) throws IOException {
         try (InputStream input = Files.newInputStream(file)) {

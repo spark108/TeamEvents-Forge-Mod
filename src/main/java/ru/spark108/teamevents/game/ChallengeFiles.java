@@ -41,7 +41,7 @@ final class ChallengeFiles {
             }
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
             try {
-                ItemConditions.checkDepth(text);
+                ItemConditions.checkDepth(text, true);
                 JsonObject challenge = object(new JsonParser().parse(text));
                 if (!id.equals(challengeId(challenge))) { throw new Failure("invalid_id"); }
                 return challenge;

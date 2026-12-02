@@ -57,6 +57,7 @@ public final class GameGateway implements Ports.Gateway {
     private final ChallengeFiles challengeFiles;
     private final Set<UUID> awarding = new HashSet<>();
     private final Set<UUID> autoRewards = new LinkedHashSet<>();
+    private boolean skyblockLookupFailed;
 
     public GameGateway(Scheduler scheduler, boolean skyblock, boolean includeTrust, String economyProvider,
                        String economyCommand, String permissionProvider, Path imports) {
@@ -139,7 +140,7 @@ public final class GameGateway implements Ports.Gateway {
         if (permission.isEmpty()) { return true; }
         if ("op".equals(permissionProvider)) {
             return PLAY.equals(permission) || sender.canCommandSenderUseCommand(
-                    WIPE.equals(permission) || REWARDS.equals(permission) ? 4 : 2, permission);
+                    WIPE.equals(permission) || REWARDS.equals(permission) ? 4 : 2, "teamevents");
         }
         PermissionProvider provider = IntegrationProviders.permissions(permissionProvider);
         return provider != null && provider.hasPermission(sender, permission);
@@ -172,7 +173,7 @@ public final class GameGateway implements Ports.Gateway {
             throw new Failure("skyblock_read_only");
         }
         TeamSelection selection = actor.player && needsTeam(action)
-                ? selectTeam(actor.id, input, action) : TeamSelection.NONE;
+                ? preselectTeam(actor.id, input, action) : TeamSelection.NONE;
         JsonObject observed = findTarget(action, input);
         query(store -> {
             if (observed != null) {
@@ -217,7 +218,7 @@ public final class GameGateway implements Ports.Gateway {
         boolean hasItems;
         String reason = "missing_items";
         try {
-            hasItems = ItemConditions.plan(player.inventory.mainInventory,
+            hasItems = ItemConditions.plan(player.inventory,
                     ItemConditions.parse(array(challenge, "conditions")), challengeId(challenge)) != null;
         } catch (Failure error) {
             hasItems = false;
@@ -246,6 +247,24 @@ public final class GameGateway implements Ports.Gateway {
         }
     }
 
+    private TeamSelection preselectTeam(UUID actor, JsonObject input, String action) {
+        try {
+            return selectTeam(actor, input, action);
+        } catch (Failure unavailable) {
+            boolean listing = "info".equals(action) || "list".equals(action);
+            boolean submitting = "submit".equals(action);
+            if ((listing && "integration_unavailable".equals(unavailable.code))
+                    || (submitting && ("integration_unavailable".equals(unavailable.code)
+                    || "team_selection_required".equals(unavailable.code) || "invalid_team".equals(unavailable.code)))) {
+                JsonObject marker = new JsonObject();
+                marker.addProperty("source", "UNAVAILABLE");
+                return new TeamSelection(marker, new JsonArray(), unavailable.code);
+            }
+            throw unavailable;
+        }
+    }
+
+
     private TeamSelection selectTeam(UUID actor, JsonObject input, String action) {
         if (!skyblock.enabled()) { return TeamSelection.NONE; }
         String id = string(input, "teamId", "");
@@ -253,8 +272,10 @@ public final class GameGateway implements Ports.Gateway {
         List<JsonObject> choices;
         try {
             choices = skyblock.lookup(actor);
+            skyblockLookupFailed = false;
         } catch (Exception unavailable) {
-            report("skyblock lookup", unavailable);
+            if (!skyblockLookupFailed) { report("skyblock lookup", unavailable); }
+            skyblockLookupFailed = true;
             throw new Failure("integration_unavailable");
         }
         if (choices.isEmpty() && id.isEmpty()) {
@@ -310,7 +331,7 @@ public final class GameGateway implements Ports.Gateway {
                         Consumer<JsonObject> response) {
         if (requestId == null) { throw new Failure("invalid_arguments"); }
         challengeId(input);
-        TeamSelection selected = selectTeam(actor.id, input, "submit");
+        TeamSelection selected = preselectTeam(actor.id, input, "submit");
         JsonObject selector = new JsonObject();
         if (selected.team != null && selected.team.has("id")) {
             selector.add("teamId", selected.team.get("id"));
@@ -319,7 +340,9 @@ public final class GameGateway implements Ports.Gateway {
             if (error != null) {
                 respondError("reserve", error, response);
             } else if (!ok(reservation)) {
-                response.accept(reservation);
+                String code = string(reservation, "code", "");
+                response.accept(selected.error != null && "team_provider_unavailable".equals(code)
+                        ? result(false, selected.error) : reservation);
             } else if (!reservation.has("operation")) {
                 queueRecipients(actor, reservation);
                 response.accept(reservation);
@@ -376,11 +399,16 @@ public final class GameGateway implements Ports.Gateway {
         if (!allowed(player, PLAY) || !allowed(player, string(reservation, "permission", ""))) {
             throw new Failure("permission_denied");
         }
-        JsonObject current = selectTeam(actor.id, selector, "submit").team;
-        if (!Objects.equals(expectedTeam, current)) { throw new Failure("team_changed"); }
-        Removal removal = ItemConditions.plan(player.inventory.mainInventory,
+        JsonObject current = null;
+        if (!"INDIVIDUAL".equals(string(reservation, "type", "TEAM"))) {
+            current = selectTeam(actor.id, selector, "submit").team;
+            if (!Objects.equals(expectedTeam, current)) { throw new Failure("team_changed"); }
+        }
+        Removal removal = ItemConditions.plan(player.inventory,
                 ItemConditions.parse(array(reservation, "conditions")), string(reservation, "challengeId", ""));
         if (removal == null) { throw new Failure("missing_items"); }
+        long endsAt = number(reservation, "endsAt", 0);
+        if (endsAt > 0 && System.currentTimeMillis() >= endsAt) { throw new Failure("period_changed"); }
         return new Checked(current, removal);
     }
 
@@ -511,7 +539,15 @@ public final class GameGateway implements Ports.Gateway {
         long id = number(reward, "id", -1);
         RewardDelivery.Delivery delivery;
         try {
-            delivery = rewards.deliver(connected(player) ? player : null, reward);
+            if (!player.getUniqueID().equals(uuid(string(reward, "playerId", "")))) {
+                delivery = RewardDelivery.review("review_required");
+            } else if (!connected(player)) {
+                delivery = RewardDelivery.pending("offline");
+            } else if (!allowed(player, PLAY)) {
+                delivery = RewardDelivery.pending("permission_denied");
+            } else {
+                delivery = rewards.deliver(player, reward);
+            }
         } catch (Failure expected) {
             delivery = RewardDelivery.failed(expected.code);
         } catch (Exception uncertain) {
@@ -715,10 +751,16 @@ public final class GameGateway implements Ports.Gateway {
         static final TeamSelection NONE = new TeamSelection(null, new JsonArray());
         final JsonObject team;
         final JsonArray choices;
+        final String error;
 
         TeamSelection(JsonObject team, JsonArray choices) {
+            this(team, choices, null);
+        }
+
+        TeamSelection(JsonObject team, JsonArray choices, String error) {
             this.team = team;
             this.choices = choices;
+            this.error = error;
         }
     }
 }

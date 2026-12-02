@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Converts trusted island API data into server snapshots. */
 public final class SkyblockAccess {
@@ -21,16 +22,22 @@ public final class SkyblockAccess {
 
     private final boolean enabled;
     private final boolean includeTrust;
+    private final Supplier<SkyblockProvider> providers;
 
     public SkyblockAccess(boolean enabled, boolean includeTrust) {
+        this(enabled, includeTrust, IntegrationProviders::skyblock);
+    }
+
+    SkyblockAccess(boolean enabled, boolean includeTrust, Supplier<SkyblockProvider> providers) {
         this.enabled = enabled;
         this.includeTrust = includeTrust;
+        this.providers = providers;
     }
 
     public boolean enabled() { return enabled; }
 
     public List<JsonObject> lookup(UUID player) throws Exception {
-        SkyblockProvider provider = IntegrationProviders.skyblock();
+        SkyblockProvider provider = providers.get();
         if (provider == null) { throw new IllegalStateException("Skyblock provider unavailable"); }
         List<Island> islands = provider.findIslands(player, includeTrust);
         if (islands == null || islands.size() > MAX_ISLANDS) {

@@ -47,7 +47,7 @@ final class RewardDelivery {
                 ItemConditions.readTag(string(reward, "nbt", ""));
                 break;
             case "CURRENCY":
-                if (!string(reward, "currency", "").matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")) {
+                if (!string(reward, "currency", "").matches("[A-Za-z0-9_.-]{1,32}")) {
                     throw new Failure("invalid_reward");
                 }
                 break;
@@ -142,7 +142,7 @@ final class RewardDelivery {
     static void validateTemplate(String template) {
         String stripped = strip(template);
         String first = stripped.split(" ", 2)[0];
-        if (template.length() > 1024 || CONTROL.matcher(template).find() || !COMMAND_NAME.matcher(first).matches()) {
+        if (template.length() > 512 || CONTROL.matcher(template).find() || !COMMAND_NAME.matcher(first).matches()) {
             throw new Failure("invalid_command");
         }
         Matcher placeholders = PLACEHOLDER.matcher(stripped);
