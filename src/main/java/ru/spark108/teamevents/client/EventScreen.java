@@ -329,7 +329,7 @@ abstract class EventScreen extends GuiScreen {
         GuiButton button = new TeamMemberButton(id, x, y, width, height, player, label, role, leader,
                 fontRendererObj, rank, this::busy);
         addButton(button, action);
-        if (!label.equals(player)) hints.put(id, player + "  •  " + role);
+        if (!label.equals(player)) hints.put(id, role.isEmpty() ? player : player + "  •  " + role);
     }
 
     private void addButton(GuiButton button, Runnable action) {

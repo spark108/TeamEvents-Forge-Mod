@@ -3,7 +3,6 @@ package ru.spark108.teamevents.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiPlayerInfo;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.network.NetHandlerPlayClient;
@@ -13,7 +12,6 @@ import ru.spark108.teamevents.network.Route;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,20 +61,8 @@ final class Dashboard extends EventScreen {
     private Form form;
     private boolean refreshPending;
     private boolean teamHistory;
-    private final LemonTabRanks tabRanks = new LemonTabRanks();
-    private int rankRevision, rankCheck;
-
-    private static final class RosterMember {
-        final String id, name, role;
-        final LemonTabRanks.Rank rank;
-
-        RosterMember(JsonObject member, LemonTabRanks ranks, Minecraft client) {
-            id = text(member, "id", "");
-            name = text(member, "name", id);
-            role = text(member, "role", "MEMBER");
-            rank = ranks.rank(client, name);
-        }
-    }
+    private final PlayerRoster teamRoster = new PlayerRoster();
+    private int rankCheck;
 
     private static final class Form {
         final String title;
@@ -113,7 +99,7 @@ final class Dashboard extends EventScreen {
             refresh();
         }
         if (tab == Tab.TEAM && !teamHistory && form == null && !confirming()
-                && ++rankCheck % 20 == 0 && rankRevision != tabRanks.revision()) rebuild();
+                && ++rankCheck % 20 == 0 && teamRoster.ranksChanged()) rebuild();
     }
 
     @Override void invalidated() { refreshPending = true; }
@@ -202,6 +188,7 @@ final class Dashboard extends EventScreen {
         adminView = null;
         adminFocus = "";
         teamHistory = false;
+        teamRoster.reset();
         page = 0;
         offset = 0;
         data = new JsonObject();
@@ -240,7 +227,10 @@ final class Dashboard extends EventScreen {
         request(route, options, response -> {
             if (!EventNetwork.success(response)) return;
             if (route != Route.TEAM || !text(object(data, "team"), "id", "")
-                    .equals(text(object(response, "team"), "id", ""))) offset = 0;
+                    .equals(text(object(response, "team"), "id", ""))) {
+                offset = 0;
+                teamRoster.reset();
+            }
             data = response;
             page = (int) number(response, "page", page);
             refreshAfter = 0;
@@ -410,13 +400,16 @@ final class Dashboard extends EventScreen {
         boolean leader = hasTeam && teamLeader(team);
         JsonArray invitations = array(data, "invites");
         JsonArray choices = array(data, "choices");
-        rankRevision = tabRanks.revision();
         if (hasTeam) {
-            List<RosterMember> roster = new ArrayList<>();
-            for (JsonElement entry : array(team, "members")) roster.add(new RosterMember(object(entry), tabRanks, mc));
+            List<PlayerRoster.Member> roster = new ArrayList<>();
+            for (JsonElement entry : array(team, "members")) {
+                JsonObject member = object(entry);
+                String id = text(member, "id", "");
+                roster.add(new PlayerRoster.Member(id, text(member, "name", id), text(member, "role", "MEMBER")));
+            }
             String title = join(text(team, "name", ""), name(source), tr("team_member_count", roster.size()));
             caption(title, leftContent(), contentTop, inner, INK);
-            teamRoster(roster, leader, localTeam);
+            teamRoster.layout(this, roster, contentTop + lineHeight(), leader ? member -> manageMember(member, localTeam) : null);
         } else {
             caption(tr("team_none"), leftContent(), contentTop, inner, INK);
         }
@@ -426,9 +419,9 @@ final class Dashboard extends EventScreen {
             actions.put(tr("team_create"), () -> singleField(Route.CREATE_TEAM, "team_create", "team_name_input", "name"));
         }
         if (leader && localTeam) {
-            actions.put(tr("invite_action"), () -> open(new ChoiceScreen(network, this, tr("team_invite_online"),
-                    this::onlineInviteChoices, choice -> {
-                        JsonObject options = with("player", text(choice, "name", ""));
+            actions.put(tr("invite_action"), () -> open(new InvitePlayersScreen(network, this,
+                    this::onlineInviteNames, name -> {
+                        JsonObject options = with("player", name);
                         options.addProperty("onlineOnly", true);
                         mutate(Route.INVITE, options);
                     })));
@@ -461,40 +454,7 @@ final class Dashboard extends EventScreen {
         return false;
     }
 
-    private void teamRoster(List<RosterMember> roster, boolean leader, boolean localTeam) {
-        roster.sort(Comparator.comparingInt((RosterMember member) -> member.rank.weight).reversed()
-                .thenComparing(member -> member.name, String.CASE_INSENSITIVE_ORDER));
-        List<RosterMember> staff = new ArrayList<>();
-        List<RosterMember> players = new ArrayList<>();
-        for (RosterMember member : roster) (member.rank.staff ? staff : players).add(member);
-        int columns = Math.max(1, Math.min(3, (inner + gap()) / (145 + gap())));
-        int cardWidth = (inner - (columns - 1) * gap()) / columns;
-        int cardHeight = Math.max(32, Math.min(80, (cardWidth * 106 + 251) / 502));
-        int step = cardHeight + gap();
-        int top = contentTop + lineHeight();
-        int shown = Math.max(1, Math.floorDiv(contentEnd - top - cardHeight, step) + 1);
-        int regularRows = (players.size() + columns - 1) / columns;
-        int total = regularRows + (staff.isEmpty() ? 0 : 1 + (staff.size() + columns - 1) / columns);
-        offset = Math.min(offset, Math.max(0, total - shown));
-        scrollIndicator(offset, shown, total, top, contentEnd, this::scrollTextTo);
-        for (int line = offset, y = top; line < total && y + cardHeight <= contentEnd; line++, y += step) {
-            if (line == regularRows) {
-                caption(tr("team_staff"), leftContent(), y + (cardHeight - textHeight()) / 2, inner, ACCENT);
-                continue;
-            }
-            List<RosterMember> group = line < regularRows ? players : staff;
-            int row = line < regularRows ? line : line - regularRows - 1;
-            for (int col = 0; col < columns && row * columns + col < group.size(); col++) {
-                RosterMember member = group.get(row * columns + col);
-                boolean captain = "LEADER".equals(member.role);
-                memberCard(member.name, name(member.role), captain, member.rank,
-                        leftContent() + col * (cardWidth + gap()), y, cardWidth, cardHeight,
-                        leader ? () -> manageMember(member, localTeam) : null);
-            }
-        }
-    }
-
-    private void manageMember(RosterMember member, boolean localTeam) {
+    private void manageMember(PlayerRoster.Member member, boolean localTeam) {
         Map<String, Runnable> actions = new LinkedHashMap<>();
         actions.put(tr("select_submitter"), () -> nominate(Route.SELECT, "select_submitter", member.id));
         actions.put(tr("select_recipient"), () -> nominate(Route.RECIPIENT, "select_recipient", member.id));
@@ -574,10 +534,9 @@ final class Dashboard extends EventScreen {
         }));
     }
 
-    private JsonArray onlineInviteChoices() {
-        JsonArray choices = new JsonArray();
+    private List<String> onlineInviteNames() {
         NetHandlerPlayClient connection = mc.getNetHandler();
-        if (connection == null || mc.thePlayer == null) return choices;
+        if (connection == null || mc.thePlayer == null) return java.util.Collections.emptyList();
         Set<String> teammates = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         teammates.add(mc.thePlayer.getCommandSenderName());
         for (JsonElement entry : array(object(data, "team"), "members")) {
@@ -588,8 +547,7 @@ final class Dashboard extends EventScreen {
             String name = EnumChatFormatting.getTextWithoutFormattingCodes(((GuiPlayerInfo) entry).name);
             if (name != null && !name.isEmpty() && !teammates.contains(name)) names.add(name);
         }
-        for (String name : names) choices.add(with("name", name));
-        return choices;
+        return new ArrayList<>(names);
     }
 
     private JsonObject teamOptions() {
@@ -853,6 +811,7 @@ final class Dashboard extends EventScreen {
         form = null;
         selectedResult = null;
         offset = 0;
+        teamRoster.reset();
         result(text(response, "code", "ok"), true);
         refreshPending = true;
         rebuild();
@@ -886,7 +845,9 @@ final class Dashboard extends EventScreen {
 
     @Override
     protected void scroll(int lines) {
-        if (detail != null || selectedResult != null || tab == Tab.TEAM && form == null) {
+        if (tab == Tab.TEAM && !teamHistory && form == null) {
+            teamRoster.scroll(this, lines);
+        } else if (detail != null || selectedResult != null || tab == Tab.TEAM && form == null) {
             offset = Math.max(0, offset + lines);
             rebuild();
         } else if (form == null && (lines < 0 && page > 0 || lines > 0 && flag(data, "more", false))) {

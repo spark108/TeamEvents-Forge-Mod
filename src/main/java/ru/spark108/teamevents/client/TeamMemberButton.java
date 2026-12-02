@@ -72,7 +72,7 @@ final class TeamMemberButton extends GuiButton {
         font.drawString(displayString, textX, labelY, GuiArtwork.TEXT);
         int roleX = textX + badgeWidth + 6;
         int roleBudget = xPosition + width - 6 - roleX;
-        if (roleBudget > 0) {
+        if (!role.isEmpty() && roleBudget > 0) {
             font.drawString(font.trimStringToWidth(role, roleBudget), roleX, badgeY + (badgeHeight - font.FONT_HEIGHT) / 2,
                     leader ? GuiArtwork.ACCENT : GuiArtwork.MUTED);
         }
