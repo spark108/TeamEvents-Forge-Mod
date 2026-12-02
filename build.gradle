@@ -19,13 +19,28 @@ repositories {
 
 configurations {
     embeddedJdbc
-    runtimeOnly.extendsFrom embeddedJdbc
+}
+
+def jdbcArchives = {
+    configurations.embeddedJdbc.collect { zipTree(it) }
+}
+
+def jdbcContents = { spec ->
+    spec.exclude 'META-INF/MANIFEST.MF', 'META-INF/INDEX.LIST', 'META-INF/versions/**'
+    spec.exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/services/java.sql.Driver'
+    spec.exclude '**/module-info.class'
+}
+
+def developmentJdbc = tasks.register('developmentJdbc', Jar) {
+    archiveClassifier = 'jdbc'
+    destinationDirectory = layout.buildDirectory.dir('runtime')
+    from(jdbcArchives, jdbcContents)
 }
 
 dependencies {
-    implementation fileTree(include: ['*.jar'], dir: 'lib')
     embeddedJdbc('org.xerial:sqlite-jdbc:3.42.0.1') { transitive = false }
     embeddedJdbc('org.mariadb.jdbc:mariadb-java-client:3.5.11') { transitive = false }
+    runtimeOnly files(developmentJdbc)
     testImplementation 'junit:junit:4.13.2'
 }
 
@@ -51,9 +66,5 @@ processResources {
 }
 
 jar {
-    from({ configurations.embeddedJdbc.collect { zipTree(it) } }) {
-        exclude 'META-INF/MANIFEST.MF', 'META-INF/INDEX.LIST', 'META-INF/versions/**'
-        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/services/java.sql.Driver'
-        exclude '**/module-info.class'
-    }
+    from(jdbcArchives, jdbcContents)
 }
