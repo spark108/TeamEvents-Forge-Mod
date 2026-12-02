@@ -38,11 +38,9 @@ abstract class EventScreen extends GuiScreen {
     static final int ACCENT = GuiArtwork.ACCENT;
     static final int ERROR = 0xffffb1a6;
 
-    private static final int FULLSCREEN_BACKGROUND = PAPER | 0xff000000;
-    private static final int CHROME_BACKGROUND = 0xff151a26;
-
     final EventNetwork network;
     int inner;
+    private int frameInset;
     private int inset;
     private int headerHeight;
     private int footer;
@@ -127,13 +125,14 @@ abstract class EventScreen extends GuiScreen {
     public final void initGui() {
         Keyboard.enableRepeatEvents(true);
         if (started) remember();
-        updateTypeface();
+        fontRendererObj = GuiArtwork.font(mc.fontRenderer);
         compact = height < 360 || width < 450;
-        inset = Math.max(Math.min(compact ? 12 : 32, Math.max(6, width / 24)), (width - 1000) / 2);
+        frameInset = Math.max(8, Math.min(20, Math.round(Math.min(width, height) * 0.03F)));
+        inset = frameInset + (compact ? 12 : 18) + 7;
         inner = width - 2 * inset;
-        headerHeight = compact ? 28 : 40;
+        headerHeight = frameInset + (compact ? 35 : 56);
         contentTop = navigationY() + navigationRows() * buttonStep();
-        footer = height - (textHeight() + 2 * gap()) - buttonHeight();
+        footer = height - frameInset - (textHeight() + 2 * gap()) - buttonHeight();
         contentEnd = footer - gap();
         rebuild();
         if (!started) {
@@ -151,11 +150,9 @@ abstract class EventScreen extends GuiScreen {
     protected void scroll(int lines) {}
     protected boolean enter() { return false; }
     protected int navigationRows() { return 1; }
-    protected boolean adminTypeface() { return false; }
     void invalidated() {}
 
     final void rebuild() {
-        updateTypeface();
         buttonList.clear();
         actions.clear();
         boxes.clear();
@@ -187,11 +184,6 @@ abstract class EventScreen extends GuiScreen {
                 rebuild();
             });
         }
-    }
-
-    private void updateTypeface() {
-        fontRendererObj = adminTypeface() ? ElementaTypography.adminFace(mc.fontRenderer, false)
-                : GuiArtwork.font(mc.fontRenderer);
     }
 
     final void open(GuiScreen screen) {
@@ -340,6 +332,12 @@ abstract class EventScreen extends GuiScreen {
         ((FlatButton) button).accent = true;
     }
 
+    final void navigationTab(String label, int x, int y, int width, boolean selected, Runnable action) {
+        FlatButton tab = (FlatButton) button(label, x, y, width, action);
+        tab.navigation = true;
+        tab.accent = selected;
+    }
+
     final void icon(String registryId, int damage, int x, int y) {
         if (registryId.isEmpty() || damage < 0 || !Item.itemRegistry.containsKey(registryId)) return;
         Object item = Item.itemRegistry.getObject(registryId);
@@ -364,7 +362,7 @@ abstract class EventScreen extends GuiScreen {
     final int iconSize() { return compact ? 20 : 24; }
 
     final void headingIcon(String registryId, int damage) {
-        icon(registryId, damage, rightContent() - iconSize() - 3, (headerHeight - iconSize()) / 2);
+        icon(registryId, damage, rightContent() - iconSize() - 3, (frameInset + headerHeight - iconSize()) / 2);
     }
 
     final void beginBody() {
@@ -398,26 +396,25 @@ abstract class EventScreen extends GuiScreen {
 
     @Override
     public final void drawScreen(int mouseX, int mouseY, float delta) {
-        drawRect(0, 0, width, height, FULLSCREEN_BACKGROUND);
-        drawRect(0, 0, width, headerHeight, CHROME_BACKGROUND);
-        drawRect(0, contentEnd, width, height, CHROME_BACKGROUND);
-        drawRect(0, headerHeight, width, headerHeight + 1, LINE);
-        drawRect(0, contentEnd, width, contentEnd + 1, LINE);
-        GuiArtwork.rounded(leftContent(), gap(), leftContent() + 3, headerHeight - gap(), 1, ACCENT);
+        drawRect(0, 0, width, height, GuiArtwork.BACKDROP);
+        GuiArtwork.surface(frameInset, frameInset, width - frameInset, height - frameInset,
+                16, PAPER, GuiArtwork.FRAME_OUTLINE);
+        GuiArtwork.surface(leftContent() - 7, contentTop - gap() / 2,
+                rightContent() + 10, height - frameInset - 4, 12, GuiArtwork.TABLE_SURFACE, GuiArtwork.TABLE_OUTLINE);
         float titleScale = compact ? 1.15F : 1.5F;
-        FontRenderer titleFont = adminTypeface() ? ElementaTypography.adminFace(mc.fontRenderer, true) : fontRendererObj;
+        FontRenderer titleFont = GuiArtwork.headingFont(mc.fontRenderer);
         String title = clipped(titleFont, heading(), (int) ((inner - iconSize() - 18) / titleScale));
-        int titleY = (headerHeight - (int) (titleFont.FONT_HEIGHT * titleScale)) / 2;
+        int titleY = (frameInset + headerHeight - (int) (titleFont.FONT_HEIGHT * titleScale)) / 2;
         GL11.glPushMatrix();
         try {
-            GL11.glTranslatef(leftContent() + 11, titleY, 0);
+            GL11.glTranslatef(leftContent(), titleY, 0);
             GL11.glScalef(titleScale, titleScale, 1);
             titleFont.drawString(title, 0, 0, INK);
         } finally {
             GL11.glPopMatrix();
         }
         if (!banner.isEmpty()) {
-            fontRendererObj.drawString(clipped(banner, inner), leftContent(), height - gap() - textHeight(), bannerColor);
+            fontRendererObj.drawString(clipped(banner, inner), leftContent(), height - frameInset - gap() - textHeight(), bannerColor);
         }
         if (scrollTrack != null) {
             int rail = rightContent() + 3;
@@ -433,7 +430,8 @@ abstract class EventScreen extends GuiScreen {
         super.drawScreen(mouseX, mouseY, delta);
         for (Icon icon : icons) drawIcon(icon);
         if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent()
-                && mouseY >= height - gap() - textHeight() && fontRendererObj.getStringWidth(banner) > inner) {
+                && mouseY >= height - frameInset - gap() - textHeight() && mouseY < height - frameInset
+                && fontRendererObj.getStringWidth(banner) > inner) {
             tooltip(banner, mouseX, mouseY);
             return;
         }
@@ -643,6 +641,7 @@ abstract class EventScreen extends GuiScreen {
     private final class FlatButton extends GuiButton {
         private final String details;
         private boolean accent;
+        private boolean navigation;
 
         FlatButton(int id, int x, int y, int width, String text, String details) {
             super(id, x, y, width, details == null ? EventScreen.this.buttonHeight() : EventScreen.this.rowHeight(), text);
@@ -653,6 +652,16 @@ abstract class EventScreen extends GuiScreen {
         public void drawButton(Minecraft client, int x, int y) {
             if (!visible) return;
             field_146123_n = x >= xPosition && x < xPosition + width && y >= yPosition && y < yPosition + height;
+            if (navigation) {
+                int baseline = yPosition + height - 1;
+                drawRect(xPosition, baseline, xPosition + width, baseline + 1,
+                        accent ? GuiArtwork.TAB_ACTIVE : GuiArtwork.TAB_RULE);
+                int labelX = xPosition + (width - fontRendererObj.getStringWidth(displayString)) / 2;
+                int labelY = yPosition + (height - textHeight()) / 2;
+                fontRendererObj.drawString(displayString, labelX, labelY,
+                        accent ? GuiArtwork.TAB_ACTIVE : field_146123_n && !busy() ? INK : MUTED);
+                return;
+            }
             int color = enabled && field_146123_n && !busy() ? LINE : CARD;
             GuiArtwork.rounded(xPosition, yPosition, xPosition + width, yPosition + height, 5, color);
             if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, ACCENT);

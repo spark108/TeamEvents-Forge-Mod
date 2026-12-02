@@ -3,7 +3,6 @@ package ru.spark108.teamevents.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiTextField;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
@@ -110,8 +109,7 @@ final class ChallengeEditor extends EventScreen {
             Section selected = Section.values()[i];
             int x = leftContent() + i % columns * (buttonWidth + gap());
             int y = navigationY() + i / columns * buttonStep();
-            GuiButton button = button(tr(selected.label), x, y, buttonWidth, () -> switchSection(selected));
-            if (selected == section) accent(button);
+            navigationTab(tr(selected.label), x, y, buttonWidth, selected == section, () -> switchSection(selected));
         }
         controlY = contentTop - sectionScroll;
         if (draft != null) {
@@ -146,7 +144,6 @@ final class ChallengeEditor extends EventScreen {
     }
 
     @Override protected int navigationRows() { return width < 540 ? 2 : 1; }
-    @Override protected boolean adminTypeface() { return true; }
 
     @Override
     protected void scroll(int lines) {

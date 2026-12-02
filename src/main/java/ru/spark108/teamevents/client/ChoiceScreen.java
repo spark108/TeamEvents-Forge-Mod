@@ -27,7 +27,7 @@ final class ChoiceScreen extends EventScreen {
 
     @Override protected void start() {}
     @Override protected String heading() { return title; }
-    @Override protected boolean adminTypeface() { return parent.adminTypeface(); }
+    @Override protected int navigationRows() { return 0; }
 
     @Override
     protected void layout() {

@@ -29,7 +29,7 @@ final class AdminTools extends EventScreen {
         if (!rewardId.isEmpty()) rewardAction(Route.ADMIN_REWARD_INSPECT);
     }
     @Override protected String heading() { return tr("tools"); }
-    @Override protected boolean adminTypeface() { return true; }
+    @Override protected int navigationRows() { return 0; }
 
     @Override
     protected void remember() {

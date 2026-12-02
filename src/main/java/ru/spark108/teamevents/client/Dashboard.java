@@ -91,7 +91,6 @@ final class Dashboard extends EventScreen {
     }
 
     @Override void invalidated() { refreshPending = true; }
-    @Override protected boolean adminTypeface() { return tab == Tab.ADMIN; }
 
     @Override
     protected String heading() {
@@ -146,12 +145,24 @@ final class Dashboard extends EventScreen {
 
     private void tabs() {
         int count = admin ? Tab.values().length : Tab.values().length - 1;
-        int buttonWidth = (inner - (count - 1) * gap()) / count;
+        String[] labels = new String[count];
+        int[] preferredWidths = new int[count];
+        int preferredTotal = 0;
+        for (int i = 0; i < count; i++) {
+            labels[i] = tr(Tab.values()[i].label);
+            preferredWidths[i] = fontRendererObj.getStringWidth(labels[i]) + 8;
+            preferredTotal += preferredWidths[i];
+        }
+        int available = inner - (count - 1) * gap();
+        int x = leftContent();
         for (int i = 0; i < count; i++) {
             Tab target = Tab.values()[i];
-            net.minecraft.client.gui.GuiButton button = button(tr(target.label),
-                    leftContent() + i * (buttonWidth + gap()), navigationY(), buttonWidth, () -> selectTab(target));
-            if (target == tab) accent(button);
+            int buttonWidth = available >= preferredTotal
+                    ? preferredWidths[i] + (available - preferredTotal) / count
+                    : available * preferredWidths[i] / preferredTotal;
+            if (i == count - 1) buttonWidth = rightContent() - x;
+            navigationTab(labels[i], x, navigationY(), buttonWidth, target == tab, () -> selectTab(target));
+            x += buttonWidth + gap();
         }
     }
 

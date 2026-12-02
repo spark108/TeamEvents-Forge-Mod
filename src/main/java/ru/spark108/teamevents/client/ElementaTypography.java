@@ -31,9 +31,9 @@ final class ElementaTypography extends FontRenderer {
     private static final Color SHADOW = new Color(0, 0, 0, 150);
     private static FontRenderer cached;
     private static boolean checked;
-    private static FontRenderer adminBody;
-    private static FontRenderer adminTitle;
-    private static boolean adminChecked;
+    private static FontRenderer lemonBody;
+    private static FontRenderer lemonTitle;
+    private static boolean lemonChecked;
 
     private final FontRenderer vanilla;
     private final MethodHandle measure;
@@ -50,16 +50,16 @@ final class ElementaTypography extends FontRenderer {
         return cached == null ? vanilla : cached;
     }
 
-    static FontRenderer adminFace(FontRenderer vanilla, boolean heading) {
+    static FontRenderer preferredFace(FontRenderer vanilla, boolean heading) {
         FontRenderer fallback = select(vanilla);
         if (fallback == vanilla) return vanilla;
-        if (!adminChecked) {
-            adminChecked = true;
-            adminBody = load(vanilla, "minecraft-five-regular");
-            adminTitle = load(vanilla, "minecraft-five");
+        if (!lemonChecked) {
+            lemonChecked = true;
+            lemonBody = load(vanilla, "minecraft-five-regular");
+            lemonTitle = load(vanilla, "minecraft-five");
         }
-        FontRenderer admin = heading ? adminTitle : adminBody;
-        return admin == vanilla ? fallback : admin;
+        FontRenderer preferred = heading ? lemonTitle : lemonBody;
+        return preferred == vanilla ? fallback : preferred;
     }
 
     private static FontRenderer load(FontRenderer vanilla, String atlas) {
@@ -70,7 +70,7 @@ final class ElementaTypography extends FontRenderer {
             Object font = atlas == null
                     ? Class.forName(FONTS + "DefaultFonts", true, loader)
                             .getMethod("getMINECRAFT_RUS_FONT_RENDERER").invoke(null)
-                    : adminProvider(loader, renderer, atlas);
+                    : atlasProvider(loader, renderer, atlas);
             // Elementa initializes this shader through its Window lifecycle, which GuiScreen does not use.
             Object companion = renderer.getField("Companion").get(null);
             companion.getClass().getMethod("initShaders").invoke(companion);
@@ -101,7 +101,7 @@ final class ElementaTypography extends FontRenderer {
         }
     }
 
-    private static Object adminProvider(ClassLoader loader, Class<?> renderer, String atlas)
+    private static Object atlasProvider(ClassLoader loader, Class<?> renderer, String atlas)
             throws ReflectiveOperationException, IOException {
         Class<?> infoType = Class.forName(FONTS + "data.FontInfo", true, loader);
         Class<?> fontType = Class.forName(FONTS + "data.Font", true, loader);
@@ -120,7 +120,7 @@ final class ElementaTypography extends FontRenderer {
     }
 
     private static byte[] readAtlasResource(String path, int maxBytes) throws IOException {
-        ResourceLocation location = new ResourceLocation("lemonadminpanel", path);
+        ResourceLocation location = new ResourceLocation("teamevents", path);
         try (InputStream input = Minecraft.getMinecraft().getResourceManager().getResource(location).getInputStream()) {
             byte[] data = ByteStreams.toByteArray(ByteStreams.limit(input, maxBytes + 1L));
             if (data.length > maxBytes) throw new IOException("Oversized font resource " + path);
