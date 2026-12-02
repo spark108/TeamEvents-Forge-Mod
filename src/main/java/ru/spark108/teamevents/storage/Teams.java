@@ -333,6 +333,8 @@ final class Teams {
     private JsonObject info(String player, JsonObject team, JsonObject external) throws SQLException {
         JsonObject out = result(true, "ok");
         out.add("team", team);
+        out.addProperty("viewerId", player);
+        out.addProperty("localMembership", external == null);
         JsonArray invites = new JsonArray();
         JsonArray history = new JsonArray();
         if (external == null) {

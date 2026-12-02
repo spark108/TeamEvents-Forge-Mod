@@ -306,10 +306,7 @@ abstract class EventScreen extends GuiScreen {
         int id = actions.size();
         String shortLabel = clipped(label, buttonWidth - 8);
         GuiButton button = new FlatButton(id, x, y, buttonWidth, shortLabel, null);
-        button.enabled = action != null;
-        button.visible = withinBody(y, button.height);
-        buttonList.add(button);
-        actions.put(id, action);
+        addButton(button, action);
         if (!shortLabel.equals(label)) hints.put(id, label);
         return button;
     }
@@ -319,13 +316,27 @@ abstract class EventScreen extends GuiScreen {
         String shortTitle = clipped(title, width - 14);
         String shortDetails = clipped(subtitle, width - 14);
         FlatButton button = new FlatButton(id, x, y, width, shortTitle, shortDetails);
-        button.enabled = action != null;
-        button.visible = withinBody(y, button.height);
-        buttonList.add(button);
-        actions.put(id, action);
+        addButton(button, action);
         if (!shortTitle.equals(title) || !shortDetails.equals(subtitle)) {
             hints.put(id, title + "  •  " + subtitle);
         }
+    }
+
+    final void memberCard(String player, String role, boolean leader, LemonTabRanks.Rank rank,
+                          int x, int y, int width, int height, Runnable action) {
+        int id = actions.size();
+        String label = clipped(player, width - TeamMemberButton.textInset(height) - 7);
+        GuiButton button = new TeamMemberButton(id, x, y, width, height, player, label, role, leader,
+                fontRendererObj, rank, this::busy);
+        addButton(button, action);
+        if (!label.equals(player)) hints.put(id, player + "  •  " + role);
+    }
+
+    private void addButton(GuiButton button, Runnable action) {
+        button.enabled = action != null;
+        button.visible = withinBody(button.yPosition, button.height);
+        buttonList.add(button);
+        actions.put(button.id, action);
     }
 
     final void accent(GuiButton button) {

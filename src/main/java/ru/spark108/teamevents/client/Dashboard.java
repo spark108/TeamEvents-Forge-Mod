@@ -3,15 +3,19 @@ package ru.spark108.teamevents.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiTextField;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import static ru.spark108.teamevents.network.ViewData.array;
@@ -23,7 +27,7 @@ import static ru.spark108.teamevents.network.ViewData.with;
 
 final class Dashboard extends EventScreen {
     private enum Tab {
-        LIST("challenges", Route.LIST), TEAM("team", Route.TEAM), TOP("ranking", Route.TOP),
+        LIST("challenges", Route.LIST), TEAM("my_team", Route.TEAM), TOP("ranking", Route.TOP),
         HISTORY("history", Route.HISTORY), REWARDS("rewards", Route.REWARDS), ADMIN("manage", Route.ADMIN_LIST);
 
         final String label;
@@ -53,6 +57,21 @@ final class Dashboard extends EventScreen {
     private GuiTextField primary, secondary;
     private Form form;
     private boolean refreshPending;
+    private boolean teamHistory;
+    private final LemonTabRanks tabRanks = new LemonTabRanks();
+    private int rankRevision, rankCheck;
+
+    private static final class RosterMember {
+        final String id, name, role;
+        final LemonTabRanks.Rank rank;
+
+        RosterMember(JsonObject member, LemonTabRanks ranks, Minecraft client) {
+            id = text(member, "id", "");
+            name = text(member, "name", id);
+            role = text(member, "role", "MEMBER");
+            rank = ranks.rank(client, name);
+        }
+    }
 
     private static final class Form {
         final String title;
@@ -88,6 +107,8 @@ final class Dashboard extends EventScreen {
             refreshPending = false;
             refresh();
         }
+        if (tab == Tab.TEAM && !teamHistory && form == null && !confirming()
+                && ++rankCheck % 20 == 0 && rankRevision != tabRanks.revision()) rebuild();
     }
 
     @Override void invalidated() { refreshPending = true; }
@@ -100,6 +121,7 @@ final class Dashboard extends EventScreen {
             return text(challenge, "title", challengeId);
         }
         if (selectedResult != null) return text(selectedResult, "title", tr("result_detail"));
+        if (tab == Tab.TEAM && teamHistory) return tr("team_history");
         if (adminView == Route.ADMIN_REWARD_LIST) return tr("pending_rewards");
         if (adminView != null) return tr(adminView == Route.ADMIN_RESULTS ? "results"
                 : adminView == Route.ADMIN_AUDIT ? "audit" : adminView == Route.ADMIN_OPERATIONS ? "operations" : "inspect");
@@ -174,6 +196,7 @@ final class Dashboard extends EventScreen {
         selectedResult = null;
         adminView = null;
         adminFocus = "";
+        teamHistory = false;
         page = 0;
         offset = 0;
         data = new JsonObject();
@@ -211,9 +234,10 @@ final class Dashboard extends EventScreen {
         }
         request(route, options, response -> {
             if (!EventNetwork.success(response)) return;
+            if (route != Route.TEAM || !text(object(data, "team"), "id", "")
+                    .equals(text(object(response, "team"), "id", ""))) offset = 0;
             data = response;
             page = (int) number(response, "page", page);
-            offset = 0;
             refreshAfter = 0;
             for (JsonElement entry : array(response, "items")) trackPeriodEnd(object(entry));
             rebuild();
@@ -371,59 +395,149 @@ final class Dashboard extends EventScreen {
     private void teamLayout() {
         JsonObject team = object(data, "team");
         String source = text(team, "source", "");
-        String title = text(team, "name", tr("team_none"));
-        List<String> lines = new ArrayList<>();
-        if (!source.isEmpty()) lines.add(tr("team_name", title) + "  •  " + name(source));
+        if (source.isEmpty()) return;
+        if (teamHistory) {
+            teamHistoryLayout();
+            return;
+        }
+        boolean localTeam = "STANDALONE".equals(source);
+        boolean hasTeam = localTeam || "SKYBLOCK".equals(source);
+        boolean leader = hasTeam && teamLeader(team);
+        JsonArray invitations = array(data, "invites");
+        JsonArray choices = array(data, "choices");
+        rankRevision = tabRanks.revision();
+        if (hasTeam) {
+            List<RosterMember> roster = new ArrayList<>();
+            for (JsonElement entry : array(team, "members")) roster.add(new RosterMember(object(entry), tabRanks, mc));
+            String title = join(text(team, "name", ""), name(source), tr("team_member_count", roster.size()));
+            caption(title, leftContent(), contentTop, inner, INK);
+            teamRoster(roster, leader, localTeam);
+        } else {
+            caption(tr("team_none"), leftContent(), contentTop, inner, INK);
+        }
+
+        Map<String, Runnable> actions = new LinkedHashMap<>();
+        if (!hasTeam && flag(data, "localMembership", true)) {
+            actions.put(tr("team_create"), () -> singleField(Route.CREATE_TEAM, "team_create", "team_name_input", "name"));
+        }
+        if (leader && localTeam) {
+            actions.put(tr("invite_action"), () -> singleField(Route.INVITE, "invite_action", "player", "player"));
+        }
+        if (invitations.size() > 0) {
+            actions.put(tr("team_invitations", invitations.size()), () -> chooseInvite(invitations));
+        }
+        if (leader) actions.put(tr("rename"), () -> singleField(Route.RENAME, "rename", "team_name_input", "name"));
+        if (choices.size() > 1) actions.put(tr("choose_team"), () -> chooseTeam(choices));
+        if (array(data, "history").size() > 0) actions.put(tr("team_history"), () -> showTeamHistory(true));
+        if (leader && localTeam) actions.put(tr("disband"), () ->
+                confirmed(Route.DISBAND, new JsonObject(), tr("disband_confirm"), this::finishMutation));
+        if (!leader && localTeam) actions.put(tr("leave"), () ->
+                ask(tr("leave_confirm"), () -> mutate(Route.LEAVE, new JsonObject())));
+        drawTeamActions(actions);
+    }
+
+    private boolean teamLeader(JsonObject team) {
+        String leader = text(team, "leader", "");
+        String viewer = text(data, "viewerId", "");
+        if (!viewer.isEmpty()) return viewer.equals(leader);
+        // Older servers omit the viewing player ID. The server still authorizes each operation.
+        if (mc.thePlayer == null || leader.isEmpty()) return false;
         for (JsonElement entry : array(team, "members")) {
             JsonObject member = object(entry);
-            lines.add("• " + text(member, "name", text(member, "id", "")) + "  •  " + name(text(member, "role", "MEMBER")));
+            if (leader.equals(text(member, "id", ""))) {
+                return mc.thePlayer.getCommandSenderName().equalsIgnoreCase(text(member, "name", ""));
+            }
         }
-        for (JsonElement entry : array(data, "invites")) {
-            JsonObject invitation = object(entry);
-            lines.add(tr("invite", text(invitation, "name", ""), text(invitation, "teamId", text(invitation, "id", ""))));
+        return false;
+    }
+
+    private void teamRoster(List<RosterMember> roster, boolean leader, boolean localTeam) {
+        roster.sort(Comparator.comparingInt((RosterMember member) -> member.rank.weight).reversed()
+                .thenComparing(member -> member.name, String.CASE_INSENSITIVE_ORDER));
+        List<RosterMember> staff = new ArrayList<>();
+        List<RosterMember> players = new ArrayList<>();
+        for (RosterMember member : roster) (member.rank.staff ? staff : players).add(member);
+        int columns = Math.max(1, Math.min(3, (inner + gap()) / (145 + gap())));
+        int cardWidth = (inner - (columns - 1) * gap()) / columns;
+        int cardHeight = Math.max(32, Math.min(80, (cardWidth * 106 + 251) / 502));
+        int step = cardHeight + gap();
+        int top = contentTop + lineHeight();
+        int shown = Math.max(1, Math.floorDiv(contentEnd - top - cardHeight, step) + 1);
+        int regularRows = (players.size() + columns - 1) / columns;
+        int total = regularRows + (staff.isEmpty() ? 0 : 1 + (staff.size() + columns - 1) / columns);
+        offset = Math.min(offset, Math.max(0, total - shown));
+        scrollIndicator(offset, shown, total, top, contentEnd, this::scrollTextTo);
+        for (int line = offset, y = top; line < total && y + cardHeight <= contentEnd; line++, y += step) {
+            if (line == regularRows) {
+                caption(tr("team_staff"), leftContent(), y + (cardHeight - textHeight()) / 2, inner, ACCENT);
+                continue;
+            }
+            List<RosterMember> group = line < regularRows ? players : staff;
+            int row = line < regularRows ? line : line - regularRows - 1;
+            for (int col = 0; col < columns && row * columns + col < group.size(); col++) {
+                RosterMember member = group.get(row * columns + col);
+                boolean captain = "LEADER".equals(member.role);
+                memberCard(member.name, name(member.role), captain, member.rank,
+                        leftContent() + col * (cardWidth + gap()), y, cardWidth, cardHeight,
+                        leader ? () -> manageMember(member, localTeam) : null);
+            }
         }
-        if (array(data, "history").size() > 0) lines.add(tr("team_history"));
+    }
+
+    private void manageMember(RosterMember member, boolean localTeam) {
+        Map<String, Runnable> actions = new LinkedHashMap<>();
+        actions.put(tr("select_submitter"), () -> nominate(Route.SELECT, "select_submitter", member.id));
+        actions.put(tr("select_recipient"), () -> nominate(Route.RECIPIENT, "select_recipient", member.id));
+        if (localTeam && !"LEADER".equals(member.role)) {
+            actions.put(tr("transfer"), () -> ask(tr("team_transfer_confirm", member.name),
+                    () -> mutate(Route.TRANSFER, with("player", member.id))));
+            actions.put(tr("kick"), () -> ask(tr("team_kick_confirm", member.name),
+                    () -> mutate(Route.KICK, with("player", member.id))));
+        }
+        chooseTeamAction(member.name, actions);
+    }
+
+    private void nominate(Route route, String title, String player) {
+        beginForm(tr(title), new String[]{"challenge_id"}, values -> {
+            JsonObject options = teamOptions();
+            options.addProperty("id", values[0]);
+            options.addProperty("player", player);
+            mutate(route, options);
+        });
+    }
+
+    private void showTeamHistory(boolean visible) {
+        teamHistory = visible;
+        offset = 0;
+        rebuild();
+    }
+
+    private void teamHistoryLayout() {
+        List<String> lines = new ArrayList<>();
         for (JsonElement entry : array(data, "history")) {
             JsonObject change = object(entry);
             lines.add(join(date(number(change, "at", 0)), name(text(change, "action", "")),
                     text(change, "details", ""), text(change, "playerId", "")));
         }
-        for (JsonElement entry : array(data, "choices")) {
-            JsonObject choice = object(entry);
-            lines.add(tr("team_choice", text(choice, "name", ""), text(choice, "id", "")));
-        }
-        int toolY = footerY() - 2 * buttonStep();
-        displayLines(lines, contentTop, toolY - gap());
-        int cell = (inner - 3 * gap()) / 4;
-        boolean skyblock = "SKYBLOCK".equals(source);
-        boolean standalone = "STANDALONE".equals(source);
-        teamButton("create", 0, cell, toolY, !standalone && !skyblock,
-                () -> singleField(Route.CREATE_TEAM, "create", "team_name_input", "name"));
-        teamButton("rename", 1, cell, toolY, standalone || skyblock,
-                () -> singleField(Route.RENAME, "rename", "team_name_input", "name"));
-        teamButton("invite_action", 2, cell, toolY, standalone,
-                () -> singleField(Route.INVITE, "invite_action", "player", "player"));
-        teamButton("choose_team", 3, cell, toolY, array(data, "choices").size() > 0, () -> chooseTeam(array(data, "choices")));
-        teamButton("accept", 0, cell, toolY + buttonStep(), array(data, "invites").size() > 0,
-                () -> chooseInvite(Route.ACCEPT));
-        teamButton("decline", 1, cell, toolY + buttonStep(), array(data, "invites").size() > 0,
-                () -> chooseInvite(Route.DECLINE));
-        teamButton("kick", 2, cell, toolY + buttonStep(), standalone,
-                () -> singleField(Route.KICK, "kick", "player", "player"));
-        teamButton("transfer", 3, cell, toolY + buttonStep(), standalone,
-                () -> singleField(Route.TRANSFER, "transfer", "player", "player"));
-        teamButton("select_submitter", 0, cell, footerY(), standalone || skyblock,
-                () -> pairFields(Route.SELECT, "select_submitter", "challenge_id", "id", "player", "player"));
-        teamButton("select_recipient", 1, cell, footerY(), standalone || skyblock,
-                () -> pairFields(Route.RECIPIENT, "select_recipient", "challenge_id", "id", "player", "player"));
-        teamButton("leave", 2, cell, footerY(), standalone,
-                () -> ask(tr("leave_confirm"), () -> mutate(Route.LEAVE, new JsonObject())));
-        teamButton("disband", 3, cell, footerY(), standalone,
-                () -> confirmed(Route.DISBAND, new JsonObject(), tr("disband_confirm"), this::finishMutation));
+        displayLines(lines, contentTop, contentEnd);
+        button(tr("back"), leftContent(), footerY(), Math.min(110, inner), () -> showTeamHistory(false));
     }
 
-    private void teamButton(String label, int col, int width, int y, boolean enabled, Runnable action) {
-        button(tr(label), leftContent() + col * (width + gap()), y, width, enabled ? action : null);
+    private void drawTeamActions(Map<String, Runnable> actions) {
+        if (actions.isEmpty()) return;
+        int width = Math.min(150, (inner - (actions.size() - 1) * gap()) / actions.size());
+        int x = leftContent();
+        for (Map.Entry<String, Runnable> action : actions.entrySet()) {
+            button(action.getKey(), x, footerY(), width, action.getValue());
+            x += width + gap();
+        }
+    }
+
+    private void chooseTeamAction(String title, Map<String, Runnable> actions) {
+        JsonArray choices = new JsonArray();
+        for (String action : actions.keySet()) choices.add(with("name", action));
+        open(new ChoiceScreen(network, this, title, choices,
+                choice -> actions.get(text(choice, "name", "")).run()));
     }
 
     private void chooseTeam(JsonArray choices) {
@@ -433,9 +547,21 @@ final class Dashboard extends EventScreen {
         }));
     }
 
-    private void chooseInvite(Route route) {
-        open(new ChoiceScreen(network, this, tr(route == Route.ACCEPT ? "accept" : "decline"),
-                array(data, "invites"), invite -> mutate(route, with("teamId", text(invite, "teamId", text(invite, "id", ""))))));
+    private void chooseInvite(JsonArray invitations) {
+        JsonArray choices = new JsonArray();
+        for (JsonElement entry : invitations) {
+            JsonObject invite = object(entry);
+            JsonObject choice = with("name", join(text(invite, "name", ""), text(invite, "inviter", "")));
+            choice.addProperty("teamId", text(invite, "teamId", text(invite, "id", "")));
+            choices.add(choice);
+        }
+        open(new ChoiceScreen(network, this, tr("team_invitations", choices.size()), choices, invite -> {
+            JsonObject options = with("teamId", text(invite, "teamId", ""));
+            Map<String, Runnable> actions = new LinkedHashMap<>();
+            actions.put(tr("accept"), () -> mutate(Route.ACCEPT, options));
+            actions.put(tr("decline"), () -> mutate(Route.DECLINE, options));
+            chooseTeamAction(text(invite, "name", ""), actions);
+        }));
     }
 
     private JsonObject teamOptions() {
@@ -659,15 +785,6 @@ final class Dashboard extends EventScreen {
         beginForm(tr(title), new String[]{label}, values -> {
             JsonObject options = route == Route.RENAME ? teamOptions() : new JsonObject();
             options.addProperty(key, values[0]);
-            mutate(route, options);
-        });
-    }
-
-    private void pairFields(Route route, String title, String first, String key1, String second, String key2) {
-        beginForm(tr(title), new String[]{first, second}, values -> {
-            JsonObject options = teamOptions();
-            options.addProperty(key1, values[0]);
-            options.addProperty(key2, values[1]);
             mutate(route, options);
         });
     }
