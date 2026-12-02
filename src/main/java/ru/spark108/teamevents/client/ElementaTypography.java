@@ -9,6 +9,7 @@ import org.apache.logging.log4j.Logger;
 import java.awt.Color;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +44,16 @@ final class ElementaTypography extends FontRenderer {
             Class<?> defaults = Class.forName(FONTS + "DefaultFonts", true, loader);
             Class<?> provider = Class.forName(FONTS + "FontProvider", true, loader);
             Object font = defaults.getMethod("getMINECRAFT_RUS_FONT_RENDERER").invoke(null);
+            Class<?> renderer = Class.forName(FONTS + "FontRenderer", true, loader);
+            // Elementa initializes this shader through its Window lifecycle, which GuiScreen does not use.
+            Object companion = renderer.getField("Companion").get(null);
+            companion.getClass().getMethod("initShaders").invoke(companion);
+            Field shaderField = renderer.getField("shader");
+            Object shader = shaderField.get(null);
+            if (shader == null || !(boolean) shaderField.getType().getMethod("getUsable").invoke(shader)) {
+                LOG.warn("TeamEvents could not use the LemonElementa font shader.");
+                return vanilla;
+            }
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             MethodHandle measure = lookup.unreflect(provider.getMethod("getStringWidth", String.class, float.class))
                     .bindTo(font);
@@ -106,7 +117,7 @@ final class ElementaTypography extends FontRenderer {
         if (!disabled) {
             try {
                 Color ink = new Color((color & 0xFC000000) == 0 ? color | 0xFF000000 : color, true);
-                draw.invokeExact(value, ink, (float) x, y - 2F * scale, FONT_SIZE, scale, shadow, SHADOW);
+                draw.invokeExact(value, ink, (float) x, y + 2F * scale, FONT_SIZE, scale, shadow, SHADOW);
                 return x + getStringWidth(value);
             } catch (VirtualMachineError | ThreadDeath fatal) {
                 throw fatal;
