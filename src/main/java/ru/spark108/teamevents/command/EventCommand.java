@@ -68,6 +68,12 @@ public final class EventCommand extends CommandBase {
     @Override public int getRequiredPermissionLevel() { return 0; }
 
     @Override
+    public boolean canCommandSenderUseCommand(ICommandSender sender) {
+        // Dedicated servers require OP for custom commands even at level zero. The gateway checks each action.
+        return sender instanceof EntityPlayerMP || super.canCommandSenderUseCommand(sender);
+    }
+
+    @Override
     public void processCommand(ICommandSender sender, String[] arguments) {
         if (arguments.length == 0) {
             open(sender, false, "", "");
