@@ -129,7 +129,8 @@ public final class StoreAcceptanceTest {
         fail(store.reserve(cara, UUID.randomUUID(), id("team_event"), null));
         success(call(alice, "team.leave", new JsonObject()));
         assertEquals(2, submit(cara, "team_event", UUID.randomUUID(), null).get("place").getAsInt());
-        success(call(bob, "team.disband", new JsonObject()));
+        JsonObject disband = fail(call(bob, "team.disband", new JsonObject()));
+        success(call(bob, "team.disband", fields("confirm", string(disband, "token"))));
         createTeam(bob, "Recreated");
         fail(store.reserve(bob, UUID.randomUUID(), id("team_event"), null));
     }

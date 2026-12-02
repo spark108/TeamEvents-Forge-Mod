@@ -11,6 +11,7 @@ import ru.spark108.teamevents.storage.EventStore;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -26,6 +27,7 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
     private static final int CAPACITY = 256;
     private static final int MAX_CALLBACKS_PER_TICK = 64;
     private static final int MAX_IN_FLIGHT_REQUESTS = 64;
+    private static final long DATABASE_RETRY_DELAY = TimeUnit.SECONDS.toNanos(30);
 
     private final Logger log;
     private final File configFile;
@@ -36,9 +38,10 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
     private final ExecutorService worker;
     private volatile boolean running = true;
     private Ports.Store store;
-    private ModConfig config;
+    private volatile ModConfig config;
     private Ports.Gateway gateway;
     private int inFlight;
+    private long retryDatabaseAt;
 
     public ServerRuntime(Logger log, File configFile, Path world, ModConfig settings) {
         this.log = log;
@@ -85,8 +88,12 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
             }
             log.info("TeamEvents database ready ({})", settings.databaseType);
         } catch (Exception | LinkageError failure) {
+            retryDatabaseAt = System.nanoTime() + DATABASE_RETRY_DELAY;
             log.error("TeamEvents database initialization failed ({}). Check the storage configuration.",
                     failure.getClass().getSimpleName());
+            if (settings.debug && failure instanceof SQLException) {
+                log.info("TeamEvents database error code: {}", ((SQLException) failure).getErrorCode());
+            }
         }
     }
 
@@ -100,6 +107,7 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
         try {
             worker.execute(() -> {
                 try {
+                    if (store == null && System.nanoTime() - retryDatabaseAt >= 0) openStore(config);
                     if (store == null) throw new IllegalStateException("Database unavailable");
                     result.complete(job.run(store));
                 } catch (Exception | LinkageError failure) {
