@@ -11,6 +11,7 @@ import ru.spark108.teamevents.network.Route;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,16 +33,20 @@ final class ChallengeEditor extends EventScreen {
         Section(String label) { this.label = label; }
     }
 
-    private enum Format { TEXT, INTEGER, DATE, MULTILINE }
+    private enum Format { TEXT, INTEGER, DATE, MULTILINE, WRAPPED_COMMAND }
 
     private static final class Field {
         final GuiTextField input;
+        final TextArea area;
         final Format format;
 
-        Field(GuiTextField input, Format format) {
+        Field(GuiTextField input, TextArea area, Format format) {
             this.input = input;
+            this.area = area;
             this.format = format;
         }
+
+        String value() { return area == null ? input.getText() : area.value(); }
     }
 
     private static final class Entry {
@@ -58,6 +63,7 @@ final class ChallengeEditor extends EventScreen {
     private final String initialId;
     private final Map<String, Field> fields = new LinkedHashMap<>();
     private final Map<String, String> uncommitted = new LinkedHashMap<>();
+    private final Map<JsonObject, Map<String, TextArea.State>> textStates = new IdentityHashMap<>();
     private JsonObject draft;
     private JsonObject target;
     private Section section = Section.GENERAL;
@@ -218,7 +224,7 @@ final class ChallengeEditor extends EventScreen {
     private void editCondition() {
         row("item", Format.TEXT, "count", Format.INTEGER);
         row("metadata", Format.INTEGER, "damage", Format.INTEGER);
-        row("nbt", Format.TEXT, null, null);
+        row("nbt", Format.MULTILINE, null, null);
         toggle("consume", 0, 4);
         toggle("exactNbt", 1, 4);
         toggle("uniqueCertificate", 2, 4);
@@ -235,7 +241,8 @@ final class ChallengeEditor extends EventScreen {
         switch (type) {
             case "ITEM":
                 row("amount", Format.INTEGER, "item", Format.TEXT);
-                row("metadata", Format.INTEGER, "nbt", Format.TEXT);
+                row("metadata", Format.INTEGER, null, null);
+                row("nbt", Format.MULTILINE, null, null);
                 headingIcon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)));
                 break;
             case "CURRENCY":
@@ -243,7 +250,8 @@ final class ChallengeEditor extends EventScreen {
                 break;
             case "COMMAND":
                 row("amount", Format.INTEGER, null, null);
-                row("command", Format.TEXT, null, null);
+                row("command", Format.WRAPPED_COMMAND, null, null);
+                caption(tr("wrapped_command_hint"), leftContent(), controlY + 3, inner, MUTED);
                 break;
             default:
                 row("amount", Format.INTEGER, null, null);
@@ -317,20 +325,28 @@ final class ChallengeEditor extends EventScreen {
         int fieldWidth = second == null ? inner : (inner - 7) / 2;
         field(first, firstFormat, leftContent(), fieldWidth);
         if (second != null) field(second, secondFormat, leftContent() + fieldWidth + 6, fieldWidth);
-        controlY += fieldStep();
+        int height = firstFormat == Format.MULTILINE || firstFormat == Format.WRAPPED_COMMAND
+                ? areaHeight() : fieldHeight();
+        controlY += fieldOffset() + height + gap();
     }
 
     private void field(String key, Format format, int x, int width) {
         String label = fieldLabel(key);
         caption(label, x, controlY, width, MUTED);
-        int limit = format == Format.INTEGER ? 20 : format == Format.DATE ? 32 :
-                format == Format.MULTILINE || "nbt".equals(key) ? 8192 : "command".equals(key) ? 512 : 160;
-        String value = text(target, key, format == Format.INTEGER || format == Format.DATE ? "0" : "");
-        if (format == Format.MULTILINE) value = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "");
-        GuiTextField box = input(uncommitted.getOrDefault(key, value), x, controlY + fieldOffset(), width - 2, limit);
-        fields.put(key, new Field(box, format));
+        String fallback = format == Format.INTEGER || format == Format.DATE ? "0" : "";
+        String value = uncommitted.getOrDefault(key, text(target, key, fallback));
+        int y = controlY + fieldOffset();
+        if (format == Format.MULTILINE || format == Format.WRAPPED_COMMAND) {
+            int limit = format == Format.WRAPPED_COMMAND ? 512 : "nbt".equals(key) ? 4096 : 2000;
+            Map<String, TextArea.State> views = textStates.get(target);
+            TextArea.State state = views == null ? null : views.get(key);
+            TextArea area = textArea(value, x, y, width - 2, limit, format == Format.MULTILINE, state);
+            fields.put(key, new Field(null, area, format));
+        } else {
+            int limit = format == Format.INTEGER ? 20 : format == Format.DATE ? 32 : 160;
+            fields.put(key, new Field(input(value, x, y, width - 2, limit), null, format));
+        }
     }
-
     private void select(String key, int col, int columns, String... options) {
         String current = text(target, key, options[0]);
         operation(fieldLabel(key) + ": " + name(current), col, columns, () -> {
@@ -384,6 +400,7 @@ final class ChallengeEditor extends EventScreen {
             while (cursor.hasNext()) {
                 if (cursor.next() == entry.data) {
                     cursor.remove();
+                    textStates.remove(entry.data);
                     break;
                 }
             }
@@ -415,8 +432,12 @@ final class ChallengeEditor extends EventScreen {
             if (!EventNetwork.success(response)) return;
             JsonObject saved = object(response, "challenge");
             revision = number(saved, "revision", number(response, "revision", revision + 1));
-            if (!saved.entrySet().isEmpty()) draft = saved;
-            else draft.addProperty("revision", revision);
+            if (!saved.entrySet().isEmpty()) {
+                draft = saved;
+                textStates.clear();
+            } else {
+                draft.addProperty("revision", revision);
+            }
             create = false;
             result(text(response, "code", "ok"), true);
             rebuild();
@@ -437,7 +458,12 @@ final class ChallengeEditor extends EventScreen {
     @Override
     protected void remember() {
         for (Map.Entry<String, Field> entry : fields.entrySet()) {
-            uncommitted.put(entry.getKey(), entry.getValue().input.getText());
+            Field field = entry.getValue();
+            uncommitted.put(entry.getKey(), field.value());
+            if (field.area != null) {
+                textStates.computeIfAbsent(target, ignored -> new LinkedHashMap<>())
+                        .put(entry.getKey(), field.area.state());
+            }
         }
         if (cloneField != null) uncommitted.put("cloneId", cloneField.getText());
     }
@@ -448,12 +474,19 @@ final class ChallengeEditor extends EventScreen {
         JsonObject updates = new JsonObject();
         for (Map.Entry<String, Field> entry : fields.entrySet()) {
             String key = entry.getKey();
-            String value = entry.getValue().input.getText();
+            String value = entry.getValue().value();
             try {
                 switch (entry.getValue().format) {
                     case INTEGER: updates.addProperty(key, Long.parseLong(value.trim())); break;
                     case DATE: updates.addProperty(key, dateValue(value.trim())); break;
-                    case MULTILINE: updates.addProperty(key, multiline(value)); break;
+                    case MULTILINE: updates.addProperty(key, value); break;
+                    case WRAPPED_COMMAND:
+                        if (value.chars().anyMatch(Character::isISOControl)) {
+                            result("invalid_command", false);
+                            return false;
+                        }
+                        updates.addProperty(key, value.trim());
+                        break;
                     default: updates.addProperty(key, value.trim()); break;
                 }
             } catch (NumberFormatException | DateTimeParseException | ArithmeticException exception) {
@@ -472,23 +505,6 @@ final class ChallengeEditor extends EventScreen {
         for (Map.Entry<String, JsonElement> update : updates.entrySet()) target.add(update.getKey(), update.getValue());
         uncommitted.clear();
         return true;
-    }
-
-    private static String multiline(String text) {
-        StringBuilder decoded = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            char value = text.charAt(i);
-            if (value == 92 && i + 1 < text.length()) {
-                char next = text.charAt(i + 1);
-                if (next == 'n' || next == 92) {
-                    decoded.append(next == 'n' ? (char) 10 : next);
-                    i++;
-                    continue;
-                }
-            }
-            decoded.append(value);
-        }
-        return decoded.toString();
     }
 
     private static long dateValue(String input) {

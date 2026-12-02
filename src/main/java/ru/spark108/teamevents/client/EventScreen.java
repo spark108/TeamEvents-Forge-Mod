@@ -53,6 +53,7 @@ abstract class EventScreen extends GuiScreen {
 
     private final Map<Integer, Runnable> actions = new HashMap<>();
     private final List<GuiTextField> boxes = new ArrayList<>();
+    private final List<TextArea> textAreas = new ArrayList<>();
     private final List<Caption> labels = new ArrayList<>();
     private final List<Icon> icons = new ArrayList<>();
     private final Map<Integer, String> hints = new HashMap<>();
@@ -153,6 +154,7 @@ abstract class EventScreen extends GuiScreen {
         buttonList.clear();
         actions.clear();
         boxes.clear();
+        textAreas.clear();
         labels.clear();
         icons.clear();
         hints.clear();
@@ -289,6 +291,14 @@ abstract class EventScreen extends GuiScreen {
         return box;
     }
 
+    final TextArea textArea(String value, int x, int y, int width, int limit, boolean allowLineBreaks, TextArea.State state) {
+        int height = areaHeight();
+        TextArea box = new TextArea(fontRendererObj, x, y, width, height, lineHeight(),
+                value, limit, allowLineBreaks, withinBody(y, height), state);
+        textAreas.add(box);
+        return box;
+    }
+
     final GuiButton button(String label, int x, int y, int buttonWidth, Runnable action) {
         int id = actions.size();
         String shortLabel = clipped(label, buttonWidth - 8);
@@ -335,6 +345,7 @@ abstract class EventScreen extends GuiScreen {
     final int buttonHeight() { return compact ? 22 : 30; }
     final int buttonStep() { return buttonHeight() + gap(); }
     final int fieldHeight() { return compact ? 20 : 26; }
+    final int areaHeight() { return (compact ? 3 : 5) * lineHeight() + 12; }
     final int fieldOffset() { return textHeight() + gap(); }
     final int fieldStep() { return fieldOffset() + fieldHeight() + gap(); }
     final int rowHeight() { return Math.max(compact ? 30 : 40, 2 * textHeight() + 8); }
@@ -406,6 +417,7 @@ abstract class EventScreen extends GuiScreen {
             fontRendererObj.drawString(clipped(label.text, label.width), label.x, label.y, label.color);
         }
         for (GuiTextField box : boxes) box.drawTextBox();
+        for (TextArea area : textAreas) area.draw();
         super.drawScreen(mouseX, mouseY, delta);
         for (Icon icon : icons) drawIcon(icon);
         if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent()
@@ -507,7 +519,21 @@ abstract class EventScreen extends GuiScreen {
     protected void mouseClicked(int x, int y, int button) {
         if (busy()) return;
         for (GuiTextField box : boxes) if (box.getVisible()) box.mouseClicked(x, y, button);
+        for (TextArea area : textAreas) area.mouseDown(x, y, button);
         super.mouseClicked(x, y, button);
+    }
+
+    @Override
+    protected void mouseClickMove(int x, int y, int button, long elapsed) {
+        if (busy()) return;
+        for (TextArea area : textAreas) if (area.mouseDrag(x, y, button)) return;
+        super.mouseClickMove(x, y, button, elapsed);
+    }
+
+    @Override
+    protected void mouseMovedOrUp(int x, int y, int button) {
+        for (TextArea area : textAreas) area.mouseUp(button);
+        super.mouseMovedOrUp(x, y, button);
     }
 
     @Override
@@ -518,6 +544,7 @@ abstract class EventScreen extends GuiScreen {
             return;
         }
         if (busy() && code != Keyboard.KEY_ESCAPE) return;
+        for (TextArea area : textAreas) if (area.keyTyped(character, code)) return;
         if (confirmation == null && (code == Keyboard.KEY_RETURN || code == Keyboard.KEY_NUMPADENTER) && enter()) return;
         for (GuiTextField box : boxes) if (box.getVisible() && box.textboxKeyTyped(character, code)) return;
         super.keyTyped(character, code);
@@ -527,7 +554,12 @@ abstract class EventScreen extends GuiScreen {
     public void handleMouseInput() {
         super.handleMouseInput();
         int delta = Mouse.getEventDWheel();
-        if (delta != 0 && !busy() && confirmation == null) scroll(delta > 0 ? -1 : 1);
+        if (delta == 0 || busy() || confirmation != null) return;
+        int direction = delta > 0 ? -1 : 1;
+        int x = Mouse.getEventX() * width / mc.displayWidth;
+        int y = height - Mouse.getEventY() * height / mc.displayHeight - 1;
+        for (TextArea area : textAreas) if (area.wheel(x, y, direction)) return;
+        scroll(direction);
     }
 
     static String tr(String name, Object... args) {
