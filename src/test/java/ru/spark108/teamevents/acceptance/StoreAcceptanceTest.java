@@ -232,6 +232,31 @@ public final class StoreAcceptanceTest {
     }
 
     @Test
+    public void editorPreservesMultilineTextAndItemTagsAfterRestart() throws Exception {
+        JsonObject challenge = challenge("multiline", "INDIVIDUAL", "SINGLE", 0);
+        String description = "Первая строка\n\nНовый абзац";
+        String rules = "Соберите предметы.\nСдайте их через меню.";
+        String tag = "{\n  display:{Name:\"Сертификат\"},\n  quality:2\n}";
+        challenge.addProperty("description", description);
+        challenge.addProperty("rules", rules);
+        challenge.getAsJsonArray("conditions").get(0).getAsJsonObject().addProperty("nbt", tag);
+        JsonObject reward = fields("type", "ITEM");
+        reward.addProperty("item", "minecraft:paper");
+        reward.addProperty("nbt", tag);
+        JsonArray rewards = new JsonArray();
+        rewards.add(reward);
+        challenge.add("rewards", rewards);
+        success(save(admin, challenge, -1));
+
+        restart();
+        JsonObject saved = success(call(admin, "admin.get", id("multiline"))).getAsJsonObject("challenge");
+        assertEquals(description, string(saved, "description"));
+        assertEquals(rules, string(saved, "rules"));
+        assertEquals(tag, string(saved.getAsJsonArray("conditions").get(0).getAsJsonObject(), "nbt"));
+        assertEquals(tag, string(saved.getAsJsonArray("rewards").get(0).getAsJsonObject(), "nbt"));
+    }
+
+    @Test
     public void wipeRequiresConfirmationAndPreservesChallengeAndTeam() throws Exception {
         success(save(admin, challenge("wipeable", "TEAM", "SINGLE", 0), -1));
         String teamId = createTeam(alice, "Persistent");

@@ -57,6 +57,13 @@ public class ItemConditionsTest {
     }
 
     @Test
+    public void formattedSnbtMatchesSingleLineSnbt() {
+        NBTTagCompound formatted = ItemConditions.readTag(
+                "{\n  display:{Name:\"Сертификат\"},\n  quality:2\n}");
+        assertEquals(ItemConditions.readTag("{display:{Name:\"Сертификат\"},quality:2}"), formatted);
+    }
+
+    @Test
     public void fullInventoryDoesNotReceivePartialReward() {
         Item item = new Item();
         InventoryPlayer inventory = new InventoryPlayer(null);

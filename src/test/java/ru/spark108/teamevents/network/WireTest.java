@@ -35,6 +35,29 @@ public class WireTest {
     }
 
     @Test
+    public void preservesLineBreaksInsideAnEditorSave() {
+        String description = "Первая строка\n\nВторой абзац с путём C:\\new";
+        JsonObject challenge = new JsonObject();
+        challenge.addProperty("id", "morzh");
+        challenge.addProperty("description", description);
+        JsonObject input = new JsonObject();
+        input.add("challenge", challenge);
+        input.addProperty("revision", 2);
+
+        ByteBuf buffer = Unpooled.buffer();
+        try {
+            new Wire.Request(Route.ADMIN_SAVE, REQUEST, input).toBytes(buffer);
+            Wire.Request decoded = new Wire.Request();
+            decoded.fromBytes(buffer);
+            assertEquals(Route.ADMIN_SAVE, Route.byId(decoded.kind));
+            assertTrue(Route.ADMIN_SAVE.validate(decoded.body(), 10));
+            assertEquals(description, decoded.body().getAsJsonObject("challenge").get("description").getAsString());
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
     public void rejectsWrongVersionTruncationAndTrailingBytes() {
         assertNull(decode(Wire.VERSION + 1, bytes("{}"), 2).body());
         assertNull(decode(Wire.VERSION, bytes("{}"), 20).body());
