@@ -30,3 +30,11 @@
 - `storage.EventStore` реализует Ports.Store. Конструктор `EventStore(String jdbcUrl, String user, String password, java.time.Clock clock, java.time.ZoneId zone, java.nio.file.Path backups)` открывает базу, проводит миграции и восстановление.
 - `game.GameGateway` реализует Ports.Gateway. Конструктор `GameGateway(Ports.Scheduler scheduler, boolean skyblock, boolean includeTrust, String economyProvider, String economyCommand, String permissionProvider, java.nio.file.Path imports)`. Статический `registerItems()` вызывается на preInit.
 - `network.EventNetwork`: конструктор `EventNetwork(Ports.GatewayProvider gateway, int cooldownMillis, int pageLimit, int packetLimit)`; `register()` вызывается на preInit, `open(EntityPlayerMP player, boolean admin)`; `invalidate()` доступен для управляющих событий. `command.EventCommand(EventNetwork network, Ports.GatewayProvider gateway)`. `client.ClientUi.install(EventNetwork network)` вызывается только из клиентского прокси. Все пакеты принимают только явный список маршрутов.
+
+
+## Уточнения при интеграции
+
+- `reserve` возвращает `endsAt` для повторной проверки временной границы перед изъятием.
+- `history.details` принимает `submissionId` и возвращает полный снимок доступной записи. Списки используют сокращённые снимки. `admin.reward.list` возвращает страницы выплат с учётом разрешения на их управление.
+- Для `team.disband` и опасных административных операций сервер сначала возвращает `confirmation_required` и одноразовый `token`. Повторный запрос с этим токеном в поле `confirm` авторизуется заново.
+- Командный провайдер экономики принимает `{player}`, `{player_uuid}`, `{team_name}`, `{team_id}`, `{leader}`, `{submitter}`, `{event_id}`, `{place}`, `{amount}`, `{currency}`. Команды наград требуют отдельного права управления выплатами.
