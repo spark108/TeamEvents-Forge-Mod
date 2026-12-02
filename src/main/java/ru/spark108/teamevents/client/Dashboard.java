@@ -57,6 +57,8 @@ final class Dashboard extends EventScreen {
     private JsonObject standings;
     private JsonObject selectedResult;
     private Route adminView;
+    private EventScreen adminViewParent;
+    private boolean rewardConflictsOnly;
     private String adminFocus = "";
     private String challengeId = "";
     private String selectedTeam = "";
@@ -129,7 +131,7 @@ final class Dashboard extends EventScreen {
         }
         if (selectedResult != null) return text(selectedResult, "title", tr("result_detail"));
         if (tab == Tab.TEAM && teamHistory) return tr("team_history");
-        if (adminView == Route.ADMIN_REWARD_LIST) return tr("pending_rewards");
+        if (adminView == Route.ADMIN_REWARD_LIST) return tr(rewardConflictsOnly ? "reward_conflicts" : "pending_rewards");
         if (adminView != null) return tr(adminView == Route.ADMIN_RESULTS ? "results"
                 : adminView == Route.ADMIN_AUDIT ? "audit" : adminView == Route.ADMIN_OPERATIONS ? "operations" : "inspect");
         return "TeamEvents  /  " + tr(tab.label);
@@ -197,6 +199,8 @@ final class Dashboard extends EventScreen {
         standings = null;
         selectedResult = null;
         adminView = null;
+        adminViewParent = null;
+        rewardConflictsOnly = false;
         adminFocus = "";
         teamHistory = false;
         teamRoster.reset();
@@ -235,6 +239,8 @@ final class Dashboard extends EventScreen {
             options.addProperty("id", adminFocus);
         } else if (route == Route.ADMIN_INSPECT) {
             options.addProperty("player", adminFocus);
+        } else if (route == Route.ADMIN_REWARD_LIST && rewardConflictsOnly) {
+            options.addProperty("conflictsOnly", true);
         }
         request(route, options, response -> {
             if (!EventNetwork.success(response) || route == Route.LIST && !query.equals(search)) return;
@@ -708,12 +714,31 @@ final class Dashboard extends EventScreen {
         rebuild();
     }
 
-    void prepareAdmin(Route route, String focus) {
+    Dashboard challengeResults(String id, ChallengeEditor editor) {
+        return adminScreen(Route.ADMIN_RESULTS, id, editor);
+    }
+
+    Dashboard rewardQueue(AdminTools tools, boolean conflictsOnly) {
+        Dashboard screen = adminScreen(Route.ADMIN_REWARD_LIST, "", tools);
+        screen.rewardConflictsOnly = conflictsOnly;
+        return screen;
+    }
+
+    private Dashboard adminScreen(Route route, String focus, EventScreen origin) {
+        Dashboard screen = new Dashboard(network, admin, true);
+        screen.prepareAdmin(route, focus);
+        screen.adminViewParent = origin;
+        return screen;
+    }
+
+    private void prepareAdmin(Route route, String focus) {
         tab = Tab.ADMIN;
         form = null;
         selectedResult = null;
         adminFocus = focus;
         adminView = route;
+        adminViewParent = null;
+        rewardConflictsOnly = false;
         page = 0;
         offset = 0;
         data = new JsonObject();
@@ -721,7 +746,10 @@ final class Dashboard extends EventScreen {
     }
     private void adminViewLayout() {
         int y = rowStart();
-        button(tr("back"), leftContent(), contentTop, Math.min(110, inner / 2), () -> selectTab(Tab.ADMIN));
+        button(tr("back"), leftContent(), contentTop, Math.min(110, inner / 2), () -> {
+            if (adminViewParent == null) selectTab(Tab.ADMIN);
+            else open(adminViewParent);
+        });
         if (adminView == Route.ADMIN_RESULTS || adminView == Route.ADMIN_INSPECT) {
             if (adminView == Route.ADMIN_INSPECT && array(data, "locks").size() > 0) {
                 button(tr("inspect_locks"), rightContent() - inner / 2, contentTop, inner / 2,
@@ -733,10 +761,10 @@ final class Dashboard extends EventScreen {
                 if (y + rowHeight() > rowBottom()) break;
                 JsonObject reward = object(entry);
                 long id = number(reward, "id", 0);
-                String subtitle = join(name(text(reward, "status", "")), text(reward, "eventId", ""),
+                String subtitle = join(name(text(reward, "status", "")), text(reward, "eventTitle", text(reward, "eventId", "")),
                         text(reward, "playerName", ""));
                 row("#" + id + "  " + rewardLabel(reward), subtitle, text(reward, "item", ""), y,
-                        () -> open(new AdminTools(network, this, id)));
+                        () -> open(new RewardReview(network, this, id)));
                 y += rowStep();
             }
             emptyIfNeeded(y);
@@ -884,7 +912,7 @@ final class Dashboard extends EventScreen {
         return String.join(", ", prizes);
     }
 
-    private static String rewardLabel(JsonObject reward) {
+    static String rewardLabel(JsonObject reward) {
         String type = text(reward, "type", "");
         String label = "CURRENCY".equals(type) ? text(reward, "currency", name(type))
                 : "ITEM".equals(type) ? text(reward, "item", name(type)) : name(type);

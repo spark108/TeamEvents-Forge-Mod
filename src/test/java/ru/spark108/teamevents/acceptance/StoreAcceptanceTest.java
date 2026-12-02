@@ -172,6 +172,44 @@ public final class StoreAcceptanceTest {
     }
 
     @Test
+    public void adminsCanSettleAndIssueConflictedRewards() throws Exception {
+        JsonObject challenge = challenge("manual-rewards", "INDIVIDUAL", "SINGLE", 0);
+        challenge.add("rewards", currencies(40));
+        success(save(admin, challenge, -1));
+        submit(alice, "manual-rewards", UUID.randomUUID(), null);
+        submit(bob, "manual-rewards", UUID.randomUUID(), null);
+        long aliceReward = success(store.takeReward(alice, new JsonObject())).get("id").getAsLong();
+        success(store.finishReward(aliceReward, "REVIEW_REQUIRED", "economy_unknown"));
+        JsonObject conflicts = new JsonObject();
+        conflicts.addProperty("conflictsOnly", true);
+        assertEquals(1, success(call(admin, "admin.reward.list", conflicts)).getAsJsonArray("items").size());
+
+        JsonObject resolve = longField("id", aliceReward);
+        assertEquals("forbidden", string(fail(call(alice, "admin.reward.resolve", resolve)), "code"));
+        JsonObject confirmation = fail(call(admin, "admin.reward.resolve", resolve));
+        assertEquals("confirmation_required", string(confirmation, "code"));
+        resolve.addProperty("confirm", string(confirmation, "token"));
+        assertEquals("DELIVERED", string(success(call(admin, "admin.reward.resolve", resolve)), "state"));
+        assertEquals("reward_not_in_conflict", string(fail(call(admin, "admin.reward.resolve", resolve)), "code"));
+        assertEquals("no_rewards", string(fail(store.takeReward(alice, new JsonObject())), "code"));
+
+        long bobReward = success(store.takeReward(bob, new JsonObject())).get("id").getAsLong();
+        success(store.finishReward(bobReward, "FAILED", "economy_rejected"));
+        JsonObject issue = longField("id", bobReward);
+        assertEquals("forbidden", string(fail(call(bob, "admin.reward.issue", issue)), "code"));
+        JsonObject issueConfirmation = fail(call(admin, "admin.reward.issue", issue));
+        assertEquals("confirmation_required", string(issueConfirmation, "code"));
+        issue.addProperty("confirm", string(issueConfirmation, "token"));
+        JsonObject payment = success(call(admin, "admin.reward.issue", issue));
+        assertEquals("PROCESSING", string(payment, "state"));
+        assertEquals(bob.id.toString(), string(payment, "playerId"));
+        assertEquals(40, payment.get("amount").getAsInt());
+        assertEquals("reward_not_in_conflict", string(fail(call(admin, "admin.reward.issue", issue)), "code"));
+        success(store.finishReward(bobReward, "DELIVERED", "reward_delivered"));
+        assertEquals(0, success(call(admin, "admin.reward.list", conflicts)).getAsJsonArray("items").size());
+    }
+
+    @Test
     public void locksOutFormerAndOfflineTeamMembersUntilTheyLeaveTheNewTeam() throws Exception {
         JsonObject challenge = challenge("team_event", "TEAM", "SINGLE", 10);
         challenge.addProperty("submitter", "LEADER_SELECTED");

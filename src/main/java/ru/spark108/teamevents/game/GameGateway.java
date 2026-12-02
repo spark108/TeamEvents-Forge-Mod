@@ -93,6 +93,9 @@ public final class GameGateway implements Ports.Gateway {
                 case "reward.claim":
                     claim((EntityPlayerMP) sender, actor, input, response);
                     break;
+                case "admin.reward.issue":
+                    issueReward(actor, input, response);
+                    break;
                 case "admin.capture":
                     requirePlayer(actor);
                     JsonObject captured = result(true, "ok");
@@ -537,15 +540,36 @@ public final class GameGateway implements Ports.Gateway {
     }
 
     private void claim(EntityPlayerMP player, Actor actor, JsonObject input, Consumer<JsonObject> response) {
-        if (!awarding.add(actor.id)) {
+        award(player, store -> store.takeReward(actor, input), response);
+    }
+
+    private void issueReward(Actor actor, JsonObject input, Consumer<JsonObject> response) {
+        query(store -> store.execute(actor, "admin.reward.inspect", input, null), (inspected, error) -> {
+            if (error != null || !ok(inspected)) {
+                respond("inspect reward for issue", inspected, error, response);
+                return;
+            }
+            JsonObject payment = object(inspected.get("reward"));
+            EntityPlayerMP player = online(uuid(string(payment, "playerId", "")));
+            if (player == null) {
+                response.accept(result(false, "offline"));
+            } else {
+                award(player, store -> store.execute(actor, "admin.reward.issue", input, null), response);
+            }
+        });
+    }
+
+    private void award(EntityPlayerMP player, Job<JsonObject> reserve, Consumer<JsonObject> response) {
+        UUID recipient = player.getUniqueID();
+        if (!awarding.add(recipient)) {
             response.accept(result(false, "reward_processing"));
             return;
         }
         Consumer<JsonObject> finished = answer -> {
-            awarding.remove(actor.id);
+            awarding.remove(recipient);
             response.accept(answer);
         };
-        query(store -> store.takeReward(actor, input), (reward, error) -> {
+        query(reserve, (reward, error) -> {
             if (error != null) {
                 respondError("take reward", error, finished);
             } else if (!ok(reward)) {

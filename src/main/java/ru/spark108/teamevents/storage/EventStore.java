@@ -220,6 +220,16 @@ public final class EventStore implements Store {
                 rewards.cancel(cancel);
                 out = result(true, "reward_cancelled");
                 break;
+            case "admin.reward.resolve":
+            case "admin.reward.issue":
+                long conflicted = rewardId(input);
+                subject = Long.toString(conflicted);
+                JsonObject conflict = rewards.conflict(conflicted);
+                out = confirmation(actor, action, subject + ":" + conflict.get("state").getAsString()
+                        + ":" + conflict.get("reason").getAsString(), input);
+                if (out != null) return out;
+                out = "admin.reward.issue".equals(action) ? rewards.startDelivery(conflict) : rewards.resolve(conflicted);
+                break;
             case "admin.wipe":
             case "admin.reset":
                 String event = "admin.reset".equals(action) ? id(input, "id") : null;

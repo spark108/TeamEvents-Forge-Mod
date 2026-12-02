@@ -55,7 +55,9 @@ public enum Route {
     ADMIN_CERTIFICATE(51, "admin.certificate", true, "id"),
     ADMIN_RELOAD(52, "admin.reload", true, ""),
     ADMIN_SYNC(53, "admin.sync", true, ""),
-    ADMIN_REWARD_LIST(54, "admin.reward.list", false, "id:page:size"),
+    ADMIN_REWARD_LIST(54, "admin.reward.list", false, "id:page:size:conflictsOnly"),
+    ADMIN_REWARD_RESOLVE(55, "admin.reward.resolve", true, "id:confirm"),
+    ADMIN_REWARD_ISSUE(56, "admin.reward.issue", true, "id:confirm"),
     UI_CLOSE(63, "ui.close", false, "");
 
     private static final Map<Integer, Route> BY_ID = new HashMap<>();
@@ -98,12 +100,14 @@ public enum Route {
             if (!value.isJsonPrimitive()) return false;
             JsonPrimitive primitive = value.getAsJsonPrimitive();
             if ("id".equals(name) && (this == CLAIM || this == ADMIN_REWARD_INSPECT
-                    || this == ADMIN_REWARD_RETRY || this == ADMIN_REWARD_CANCEL)) {
+                    || this == ADMIN_REWARD_RETRY || this == ADMIN_REWARD_CANCEL
+                    || this == ADMIN_REWARD_RESOLVE || this == ADMIN_REWARD_ISSUE)) {
                 if (!number(primitive, 1, Long.MAX_VALUE)) return false;
                 continue;
             }
             switch (name) {
                 case "onlineOnly":
+                case "conflictsOnly":
                     if (!primitive.isBoolean()) return false;
                     break;
                 case "id":

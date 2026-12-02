@@ -309,10 +309,7 @@ final class ChallengeEditor extends EventScreen {
             caption(tr("save_first"), leftContent(), controlY + 6, inner, MUTED);
             return;
         }
-        operation(tr("results"), 0, 3, () -> {
-            parent.prepareAdmin(Route.ADMIN_RESULTS, id);
-            open(parent);
-        });
+        operation(tr("results"), 0, 3, () -> open(parent.challengeResults(id, this)));
         operation(tr("export"), 1, 3, () -> run(Route.ADMIN_EXPORT, with("id", id)));
         operation(tr("certificate"), 2, 3, () -> run(Route.ADMIN_CERTIFICATE, with("id", id)));
         controlY += buttonStep();

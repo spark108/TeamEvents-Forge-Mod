@@ -19,6 +19,7 @@ import static ru.spark108.teamevents.api.Ports.result;
 import static ru.spark108.teamevents.core.Json.*;
 
 final class Rewards {
+    private static final String CONFLICT_STATES = "('FAILED','REVIEW_REQUIRED')";
     private final Sql sql;
     private final Clock clock;
     private final Teams teams;
@@ -117,8 +118,13 @@ final class Rewards {
                 + "WHERE player_uuid = ? AND state = 'PENDING'" + where + " ORDER BY id LIMIT 1",
                 row -> delivery(row, true), parameters);
         require(payment != null, "no_rewards");
+        return startDelivery(payment);
+    }
+
+    JsonObject startDelivery(JsonObject payment) throws SQLException {
         long id = payment.get("id").getAsLong();
-        int updated = sql.update("UPDATE reward_queue SET state = 'PROCESSING', reason = '' WHERE id = ? AND state = 'PENDING'", id);
+        int updated = sql.update("UPDATE reward_queue SET state = 'PROCESSING', reason = '' WHERE id = ? AND state = ?",
+                id, payment.get("state").getAsString());
         require(updated == 1, "reward_busy");
         payment.addProperty("state", "PROCESSING");
         payment.addProperty("status", "PROCESSING");
@@ -143,19 +149,30 @@ final class Rewards {
     }
 
     JsonObject adminInspect(long id) throws SQLException {
+        JsonObject out = result(true, "ok");
+        out.add("reward", payment(id));
+        return out;
+    }
+
+    private JsonObject payment(long id) throws SQLException {
         JsonObject payment = sql.first("SELECT id,state,reason,created_at,payload,submission_id FROM reward_queue WHERE id = ?",
                 row -> delivery(row, true), id);
         require(payment != null, "reward_not_found");
-        JsonObject out = result(true, "ok");
-        out.add("reward", payment);
-        return out;
+        return payment;
+    }
+
+    JsonObject conflict(long id) throws SQLException {
+        JsonObject payment = payment(id);
+        String state = payment.get("state").getAsString();
+        require("FAILED".equals(state) || "REVIEW_REQUIRED".equals(state), "reward_not_in_conflict");
+        return payment;
     }
 
     JsonObject adminList(JsonObject input) throws SQLException {
         Page page = new Page(input);
         String event = text(input, "id", "", 48);
-        String search = "SELECT id,state,reason,created_at,payload,submission_id FROM reward_queue "
-                + "WHERE state IN ('PENDING','FAILED','REVIEW_REQUIRED','PROCESSING')";
+        String states = flag(input, "conflictsOnly", false) ? CONFLICT_STATES : "('PENDING','FAILED','REVIEW_REQUIRED','PROCESSING')";
+        String search = "SELECT id,state,reason,created_at,payload,submission_id FROM reward_queue WHERE state IN " + states;
         if (event.isEmpty()) {
             return page.response(sql.select(search + " ORDER BY id LIMIT ? OFFSET ?",
                     row -> delivery(row, true), page.size + 1, page.offset));
@@ -181,7 +198,16 @@ final class Rewards {
 
     void retry(long id) throws SQLException {
         require(sql.update("UPDATE reward_queue SET state = 'PENDING', reason = '' "
-                + "WHERE id = ? AND state IN ('FAILED','REVIEW_REQUIRED')", id) == 1, "reward_not_retryable");
+                + "WHERE id = ? AND state IN " + CONFLICT_STATES, id) == 1, "reward_not_retryable");
+    }
+
+    JsonObject resolve(long id) throws SQLException {
+        require(sql.update("UPDATE reward_queue SET state = 'DELIVERED', reason = 'reward_manually_delivered' "
+                + "WHERE id = ? AND state IN " + CONFLICT_STATES, id) == 1, "reward_not_in_conflict");
+        JsonObject outcome = result(true, "reward_manually_delivered");
+        outcome.addProperty("id", id);
+        outcome.addProperty("state", "DELIVERED");
+        return outcome;
     }
 
     void cancel(long id) throws SQLException {
