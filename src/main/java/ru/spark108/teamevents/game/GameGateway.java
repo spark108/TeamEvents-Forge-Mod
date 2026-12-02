@@ -58,6 +58,7 @@ public final class GameGateway implements Ports.Gateway {
     private final Set<UUID> awarding = new HashSet<>();
     private final Set<UUID> autoRewards = new LinkedHashSet<>();
     private boolean skyblockLookupFailed;
+    private boolean permissionLookupFailed;
 
     public GameGateway(Scheduler scheduler, boolean skyblock, boolean includeTrust, String economyProvider,
                        String economyCommand, String permissionProvider, Path imports) {
@@ -75,7 +76,8 @@ public final class GameGateway implements Ports.Gateway {
 
     @Override
     public void request(ICommandSender sender, String action, UUID requestId, JsonObject input,
-                        Consumer<JsonObject> response) {
+                        Consumer<JsonObject> callback) {
+        Consumer<JsonObject> response = deliverOnce(action, callback);
         if (!scheduler.active()) {
             response.accept(result(false, "server_unavailable"));
             return;
@@ -139,11 +141,20 @@ public final class GameGateway implements Ports.Gateway {
     private boolean allowed(ICommandSender sender, String permission) {
         if (permission.isEmpty()) { return true; }
         if ("op".equals(permissionProvider)) {
-            return PLAY.equals(permission) || sender.canCommandSenderUseCommand(
-                    WIPE.equals(permission) || REWARDS.equals(permission) ? 4 : 2, "teamevents");
+            int level = ADMIN.equals(permission) || WIPE.equals(permission) || REWARDS.equals(permission) ? 4 : 2;
+            return PLAY.equals(permission) || sender.canCommandSenderUseCommand(level, "teamevents");
         }
         PermissionProvider provider = IntegrationProviders.permissions(permissionProvider);
-        return provider != null && provider.hasPermission(sender, permission);
+        if (provider == null) { return false; }
+        try {
+            boolean granted = provider.hasPermission(sender, permission);
+            permissionLookupFailed = false;
+            return granted;
+        } catch (RuntimeException | LinkageError unavailable) {
+            if (!permissionLookupFailed) { report("permissions lookup", unavailable); }
+            permissionLookupFailed = true;
+            return false;
+        }
     }
 
     private static void access(Actor actor, String action) {
@@ -176,6 +187,11 @@ public final class GameGateway implements Ports.Gateway {
                 ? preselectTeam(actor.id, input, action) : TeamSelection.NONE;
         JsonObject observed = findTarget(action, input);
         query(store -> {
+            if (!actor.rewards && "admin.clone".equals(action)) {
+                JsonObject original = store.execute(actor, "admin.get", input, null);
+                if (!ok(original)) { return original; }
+                requireRewardAuthority(actor, object(original.get("challenge")));
+            }
             if (observed != null) {
                 store.execute(actor, "player.observe", observed, null);
             }
@@ -273,7 +289,7 @@ public final class GameGateway implements Ports.Gateway {
         try {
             choices = skyblock.lookup(actor);
             skyblockLookupFailed = false;
-        } catch (Exception unavailable) {
+        } catch (Exception | LinkageError unavailable) {
             if (!skyblockLookupFailed) { report("skyblock lookup", unavailable); }
             skyblockLookupFailed = true;
             throw new Failure("integration_unavailable");
@@ -439,7 +455,7 @@ public final class GameGateway implements Ports.Gateway {
                 MinecraftForge.EVENT_BUS.post(new SubmissionCompletedEvent(actor.id,
                         string(reservation, "challengeId", ""), uuid(string(completed, "submissionId", "")),
                         (int) number(completed, "place", 0)));
-            } catch (RuntimeException listenerError) {
+            } catch (RuntimeException | LinkageError listenerError) {
                 report("submission listener", listenerError);
             }
             response.accept(completed);
@@ -550,7 +566,7 @@ public final class GameGateway implements Ports.Gateway {
             }
         } catch (Failure expected) {
             delivery = RewardDelivery.failed(expected.code);
-        } catch (Exception uncertain) {
+        } catch (Exception | LinkageError uncertain) {
             report("deliver reward", uncertain);
             delivery = RewardDelivery.review("review_required");
         }
@@ -612,8 +628,19 @@ public final class GameGateway implements Ports.Gateway {
         });
     }
 
+    private static void requireRewardAuthority(Actor actor, JsonObject challenge) {
+        if (actor.rewards) { return; }
+        for (JsonElement reward : array(challenge, "rewards")) {
+            if ("COMMAND".equals(string(object(reward), "type", ""))) {
+                throw new Failure("permission_denied");
+            }
+        }
+    }
+
+
     private void saveChallenge(Actor actor, JsonObject input, Consumer<JsonObject> response) {
         JsonObject challenge = object(input.get("challenge"));
+        requireRewardAuthority(actor, challenge);
         ItemConditions.parse(array(challenge, "conditions"));
         String icon = string(challenge, "icon", "");
         if (!icon.isEmpty()) { ItemConditions.resolve(icon); }
@@ -692,6 +719,24 @@ public final class GameGateway implements Ports.Gateway {
             }
         }));
     }
+
+    private static Consumer<JsonObject> deliverOnce(String action, Consumer<JsonObject> callback) {
+        return new Consumer<JsonObject>() {
+            private boolean sent;
+
+            @Override
+            public void accept(JsonObject answer) {
+                if (sent) { return; }
+                sent = true;
+                try {
+                    callback.accept(answer == null ? result(false, "server_error") : answer);
+                } catch (RuntimeException failed) {
+                    report(action + " response", failed);
+                }
+            }
+        };
+    }
+
 
     private static boolean ok(JsonObject answer) {
         return answer != null && flag(answer, "ok", false);
