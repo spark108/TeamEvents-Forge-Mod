@@ -1,0 +1,11 @@
+[
+  {
+    "modid": "teamevents",
+    "name": "TeamEvents by Spark108",
+    "description": "Individual and team challenges with server-side validation, rewards and rankings.",
+    "version": "${version}",
+    "mcversion": "1.7.10",
+    "authorList": ["Spark108"],
+    "dependencies": []
+  }
+]

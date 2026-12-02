@@ -1,41 +1,59 @@
 buildscript {
-	repositories {
-		mavenCentral()
-		maven {
-			name 'forge'
-			url 'https://maven.minecraftforge.net'
-		}
-	}
-	dependencies {
-		classpath('com.anatawa12.forge:ForgeGradle:1.2-1.1.+') {
-			changing = true
-		}
-	}
+    repositories {
+        mavenCentral()
+        maven {
+            name 'forge'
+            url 'https://maven.minecraftforge.net'
+        }
+    }
+    dependencies {
+        classpath 'com.anatawa12.forge:ForgeGradle:1.2-1.1.1'
+    }
 }
 
 apply plugin: 'forge'
 
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    embeddedJdbc
+    runtimeOnly.extendsFrom embeddedJdbc
+}
+
 dependencies {
-	implementation fileTree(include: ['*.jar'], dir: 'lib')
+    implementation fileTree(include: ['*.jar'], dir: 'lib')
+    embeddedJdbc('org.xerial:sqlite-jdbc:3.42.0.1') { transitive = false }
+    embeddedJdbc('com.mysql:mysql-connector-j:8.0.33') { transitive = false }
+    testImplementation 'junit:junit:4.13.2'
 }
 
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
-
 sourceCompatibility = '1.8'
 targetCompatibility = '1.8'
-
-version = "1.0"
-archivesBaseName = "ExampleMod"
+group = 'ru.spark108.teamevents'
+version = '1.0.0'
+archivesBaseName = 'TeamEvents'
 
 minecraft {
-	version = "1.7.10-10.13.4.1614-1.7.10"
-	runDir = "run"
-	replace '@VERSION@', version
+    version = '1.7.10-10.13.4.1614-1.7.10'
+    runDir = 'run'
+    replace '@VERSION@', version
+    replaceIn 'TeamEvents.java'
+}
+
+processResources {
+    inputs.property 'version', version
+    filesMatching('mcmod.info') {
+        expand version: project.version
+    }
 }
 
 jar {
-	manifest {
-		// Имя файла должно быть в формате "modid_at.cfg"
-		attributes 'FMLAT': 'example_mod_at.cfg'
-	}
+    from({ configurations.embeddedJdbc.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF', 'META-INF/INDEX.LIST', 'META-INF/versions/**'
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/services/java.sql.Driver'
+        exclude '**/module-info.class'
+    }
 }

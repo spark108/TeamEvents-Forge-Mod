@@ -9,3 +9,10 @@
 /run/
 /build/
 /eclipse/
+/logs/
+/crash-reports/
+/config/
+/world/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
