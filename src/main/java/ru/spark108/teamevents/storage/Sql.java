@@ -19,6 +19,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.SQLNonTransientConnectionException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,16 +33,25 @@ final class Sql implements AutoCloseable {
         "submission_operations", "certificates", "audit_log", "wipes"
     };
 
+    private static final long RECONNECT_DELAY_NANOS = 2000000000L;
     private Connection connection;
+    private boolean closed;
+    private long nextReconnect;
     private FileChannel lockChannel;
     private FileLock fileLock;
     private final boolean sqlite;
     private final Path backups;
+    private final String url;
+    private final String user;
+    private final String password;
 
     Sql(String url, String user, String password, Path backups) throws Exception {
         sqlite = url.startsWith("jdbc:sqlite:");
         if (!sqlite && !url.startsWith("jdbc:mysql:") && !url.startsWith("jdbc:mariadb:")) throw new IllegalArgumentException("Invalid database type");
         this.backups = backups;
+        this.url = url;
+        this.user = user;
+        this.password = password;
         try {
             if (sqlite) openSqlite(url);
             else openMysql(url, user, password);
@@ -180,21 +190,71 @@ final class Sql implements AutoCloseable {
     }
 
     <T> T transaction(boolean write, Work<T> work) throws Exception {
-        connection.setAutoCommit(false);
+        ensureConnected();
+        return inTransaction(write, work);
+    }
+
+    private <T> T inTransaction(boolean write, Work<T> work) throws Exception {
         try {
+            connection.setAutoCommit(false);
             if (write) update("UPDATE schema_version SET applied_at = applied_at WHERE version = 1");
             T result = work.run();
             connection.commit();
+            connection.setAutoCommit(true);
             return result;
-        } catch (Exception exception) {
+        } catch (Exception | Error failure) {
             try {
                 connection.rollback();
-            } catch (SQLException rollback) {
-                exception.addSuppressed(rollback);
+                connection.setAutoCommit(true);
+            } catch (SQLException reset) {
+                failure.addSuppressed(reset);
+                disconnect(failure);
             }
-            throw exception;
-        } finally {
-            connection.setAutoCommit(true);
+            if (connectionLost(failure)) disconnect(failure);
+            throw failure;
+        }
+    }
+
+    private void ensureConnected() throws Exception {
+        if (closed) throw new SQLNonTransientConnectionException("TeamEvents database is closed", "08003");
+        if (connection != null && !connection.isClosed()) return;
+        long now = System.nanoTime();
+        if (sqlite || (nextReconnect != 0 && now - nextReconnect < 0)) {
+            throw new SQLNonTransientConnectionException("TeamEvents database unavailable", "08003");
+        }
+        try {
+            openMysql(url, user, password);
+            inTransaction(true, () -> {
+                recoverInterrupted(Instant.now().toEpochMilli());
+                return null;
+            });
+            nextReconnect = 0;
+        } catch (Exception failure) {
+            disconnect(failure);
+            nextReconnect = now + RECONNECT_DELAY_NANOS;
+            throw failure;
+        }
+    }
+
+    void recoverInterrupted(long now) throws SQLException {
+        update("UPDATE submission_operations SET state = 'REVIEW_REQUIRED', changed_at = ? WHERE state = 'PREPARED'", now);
+        update("UPDATE reward_queue SET state = 'REVIEW_REQUIRED', reason = 'interrupted_delivery' WHERE state = 'PROCESSING'");
+    }
+
+    private static boolean connectionLost(Throwable failure) {
+        if (!(failure instanceof SQLException)) return false;
+        String state = ((SQLException) failure).getSQLState();
+        return state != null && state.startsWith("08");
+    }
+
+    private void disconnect(Throwable failure) {
+        if (connection == null) return;
+        Connection lost = connection;
+        connection = null;
+        try {
+            lost.close();
+        } catch (SQLException close) {
+            failure.addSuppressed(close);
         }
     }
 
@@ -284,6 +344,7 @@ final class Sql implements AutoCloseable {
     }
 
     @Override public void close() throws Exception {
+        closed = true;
         try {
             if (connection != null) connection.close();
         } finally {
@@ -303,6 +364,7 @@ final class Sql implements AutoCloseable {
         T read(ResultSet row) throws SQLException;
     }
 }
+
 
 
 

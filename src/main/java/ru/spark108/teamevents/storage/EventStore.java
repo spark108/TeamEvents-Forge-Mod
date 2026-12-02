@@ -38,10 +38,7 @@ public final class EventStore implements Store {
         ranking = new Ranking(sql, challenges, teams);
         try {
             sql.transaction(true, () -> {
-                sql.update("UPDATE submission_operations SET state = 'REVIEW_REQUIRED', changed_at = ? WHERE state = 'PREPARED'",
-                        clock.millis());
-                sql.update("UPDATE reward_queue SET state = 'REVIEW_REQUIRED', reason = 'interrupted_delivery' "
-                        + "WHERE state = 'PROCESSING'");
+                sql.recoverInterrupted(clock.millis());
                 return null;
             });
         } catch (Exception exception) {
@@ -354,6 +351,7 @@ public final class EventStore implements Store {
         }
     }
 }
+
 
 
 
