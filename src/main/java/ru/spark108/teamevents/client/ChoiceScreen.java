@@ -1,0 +1,52 @@
+package ru.spark108.teamevents.client;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import ru.spark108.teamevents.network.EventNetwork;
+
+import java.util.function.Consumer;
+
+import static ru.spark108.teamevents.network.ViewData.object;
+import static ru.spark108.teamevents.network.ViewData.text;
+
+final class ChoiceScreen extends EventScreen {
+    private final EventScreen parent;
+    private final String title;
+    private final JsonArray choices;
+    private final Consumer<JsonObject> selected;
+    private int offset;
+
+    ChoiceScreen(EventNetwork network, EventScreen parent, String title, JsonArray choices,
+                 Consumer<JsonObject> selected) {
+        super(network);
+        this.parent = parent;
+        this.title = title;
+        this.choices = choices;
+        this.selected = selected;
+    }
+
+    @Override protected void start() {}
+    @Override protected String heading() { return title; }
+
+    @Override
+    protected void layout() {
+        int y = top + 32;
+        for (int i = offset; i < choices.size() && y + 18 < bottom - 38; i++) {
+            JsonObject row = object(choices.get(i));
+            button(text(row, "name", text(row, "id", "")), leftContent(), y, inner, () -> {
+                open(parent);
+                selected.accept(row);
+            });
+            y += 22;
+        }
+        button(tr("back"), leftContent(), bottom - 36, inner, () -> open(parent));
+    }
+
+    @Override
+    protected void scroll(int lines) {
+        int visible = Math.max(1, (bottom - top - 69) / 22);
+        offset = Math.max(0, Math.min(choices.size() - visible, offset + lines));
+        rebuild();
+    }
+}
+

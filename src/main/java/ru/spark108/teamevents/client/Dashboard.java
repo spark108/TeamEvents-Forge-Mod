@@ -1,0 +1,709 @@
+package ru.spark108.teamevents.client;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import net.minecraft.client.gui.GuiTextField;
+import ru.spark108.teamevents.network.EventNetwork;
+import ru.spark108.teamevents.network.Route;
+
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+import static ru.spark108.teamevents.network.ViewData.array;
+import static ru.spark108.teamevents.network.ViewData.flag;
+import static ru.spark108.teamevents.network.ViewData.number;
+import static ru.spark108.teamevents.network.ViewData.object;
+import static ru.spark108.teamevents.network.ViewData.text;
+import static ru.spark108.teamevents.network.ViewData.with;
+
+final class Dashboard extends EventScreen {
+    private enum Tab {
+        LIST("challenges", Route.LIST), TEAM("team", Route.TEAM), TOP("ranking", Route.TOP),
+        HISTORY("history", Route.HISTORY), REWARDS("rewards", Route.REWARDS), ADMIN("manage", Route.ADMIN_LIST);
+
+        final String label;
+        final Route route;
+
+        Tab(String label, Route route) {
+            this.label = label;
+            this.route = route;
+        }
+    }
+
+    private static final String[] FILTERS = {"ALL", "AVAILABLE", "COMPLETED", "TEAM", "INDIVIDUAL",
+            "SCHEDULED", "FINISHED"};
+    private Tab tab;
+    private final boolean admin;
+    private JsonObject data = new JsonObject();
+    private JsonObject detail;
+    private JsonObject selectedResult;
+    private Route adminView;
+    private String adminFocus = "";
+    private String challengeId = "";
+    private String selectedTeam = "";
+    private String search = "", category = "", rankingId = "", rankingPeriod = "";
+    private String rankingScope = "PLAYER", rankingMetric = "COUNT";
+    private int page, filter, offset, lastRequestedSize;
+    private long receiptPlace;
+    private GuiTextField primary, secondary;
+    private Form form;
+    private boolean refreshPending;
+
+    private static final class Form {
+        final String title;
+        final String[] fields;
+        final String[] values;
+        final Consumer<String[]> action;
+
+        Form(String title, String[] fields, Consumer<String[]> action) {
+            this.title = title;
+            this.fields = fields;
+            this.action = action;
+            this.values = new String[fields.length];
+            java.util.Arrays.fill(this.values, "");
+        }
+    }
+
+    Dashboard(EventNetwork network, boolean admin, boolean management) {
+        super(network);
+        this.admin = admin;
+        tab = admin && management ? Tab.ADMIN : Tab.LIST;
+    }
+
+    @Override protected void start() { refreshPending = false; refresh(); }
+
+    @Override
+    public void updateScreen() {
+        super.updateScreen();
+        if (refreshPending && !busy() && !confirming() && form == null && selectedResult == null) {
+            refreshPending = false;
+            refresh();
+        }
+    }
+
+    @Override void invalidated() { refreshPending = true; }
+
+    @Override
+    protected String heading() {
+        if (form != null) return form.title;
+        if (detail != null) {
+            JsonObject challenge = object(detail, "challenge");
+            return text(challenge, "title", challengeId);
+        }
+        if (selectedResult != null) return text(selectedResult, "title", tr("result_detail"));
+        if (adminView != null) return tr(adminView == Route.ADMIN_RESULTS ? "results"
+                : adminView == Route.ADMIN_AUDIT ? "audit" : adminView == Route.ADMIN_OPERATIONS ? "operations" : "inspect");
+        return "TeamEvents  /  " + tr(tab.label);
+    }
+
+    @Override
+    protected void remember() {
+        if (primary == null) return;
+        if (form != null) {
+            form.values[0] = primary.getText();
+            if (secondary != null) form.values[1] = secondary.getText();
+        } else if (tab == Tab.LIST) {
+            search = primary.getText();
+            category = secondary.getText();
+        } else if (tab == Tab.TOP) {
+            rankingId = primary.getText().trim();
+            rankingPeriod = secondary.getText().trim();
+        }
+    }
+
+    @Override
+    protected void layout() {
+        if (lastRequestedSize > 0 && lastRequestedSize != pageSize() && form == null && detail == null
+                && selectedResult == null && tab != Tab.TEAM) refreshPending = true;
+        primary = null;
+        secondary = null;
+        tabs();
+        if (form != null) { formLayout(); return; }
+        if (detail != null) { challengeLayout(); return; }
+        if (selectedResult != null) { resultLayout(); return; }
+        if (adminView != null) { adminViewLayout(); return; }
+        switch (tab) {
+            case LIST: listLayout(); break;
+            case TEAM: teamLayout(); break;
+            case TOP: rankingLayout(); break;
+            case HISTORY: historyLayout(); break;
+            case REWARDS: rewardsLayout(); break;
+            case ADMIN: adminLayout(); break;
+            default: break;
+        }
+    }
+
+    private void tabs() {
+        int count = admin ? Tab.values().length : Tab.values().length - 1;
+        int buttonWidth = (inner - (count - 1) * 3) / count;
+        for (int i = 0; i < count; i++) {
+            Tab target = Tab.values()[i];
+            net.minecraft.client.gui.GuiButton button = button(tr(target.label),
+                    leftContent() + i * (buttonWidth + 3), top + 30, buttonWidth, () -> selectTab(target));
+            if (target == tab) accent(button);
+        }
+    }
+
+    private void selectTab(Tab target) {
+        remember();
+        tab = target;
+        form = null;
+        detail = null;
+        selectedResult = null;
+        adminView = null;
+        adminFocus = "";
+        page = 0;
+        offset = 0;
+        data = new JsonObject();
+        clearBanner();
+        rebuild();
+        refresh();
+    }
+
+    private void refresh() {
+        if (detail != null) {
+            openChallenge(challengeId);
+            return;
+        }
+        Route route = adminView == null ? tab.route : adminView;
+        JsonObject options = new JsonObject();
+        options.addProperty("page", page);
+        lastRequestedSize = pageSize();
+        options.addProperty("size", lastRequestedSize);
+        if (route == Route.TEAM) {
+            options = teamOptions();
+        } else if (route == Route.LIST) {
+            options.addProperty("query", search);
+            options.addProperty("category", category);
+            options.addProperty("filter", FILTERS[filter]);
+        } else if (route == Route.TOP) {
+            if (!rankingId.isEmpty()) options.addProperty("id", rankingId);
+            if (!rankingPeriod.isEmpty()) options.addProperty("period", rankingPeriod);
+            options.addProperty("scope", rankingScope);
+            options.addProperty("metric", rankingMetric);
+        } else if (route == Route.ADMIN_RESULTS) {
+            options.addProperty("id", adminFocus);
+        } else if (route == Route.ADMIN_INSPECT) {
+            options.addProperty("player", adminFocus);
+        }
+        request(route, options, response -> {
+            if (!EventNetwork.success(response)) return;
+            data = response;
+            page = (int) number(response, "page", page);
+            offset = 0;
+            rebuild();
+        });
+    }
+
+    private int pageSize() {
+        int rowStart = tab == Tab.TOP ? 50 : tab == Tab.LIST ? 51 : tab == Tab.ADMIN ?
+                (adminView == null ? 46 : 25) : 8;
+        return Math.max(1, Math.min(20, Math.floorDiv(contentEnd - contentTop - rowStart - 11, 22) + 1));
+    }
+
+    private void listLayout() {
+        int fieldWidth = (inner - 12) / 2;
+        caption(tr("search"), leftContent(), contentTop + 1, fieldWidth, MUTED);
+        caption(tr("category"), leftContent() + fieldWidth + 10, contentTop + 1, fieldWidth, MUTED);
+        primary = input(search, leftContent(), contentTop + 12, fieldWidth, 120);
+        secondary = input(category, leftContent() + fieldWidth + 10, contentTop + 12, fieldWidth, 120);
+        int half = (inner - 4) / 2;
+        button(tr("filter", label(FILTERS[filter])), leftContent(), contentTop + 29, half, () -> {
+            remember();
+            filter = (filter + 1) % FILTERS.length;
+            page = 0;
+            rebuild();
+            refresh();
+        });
+        button(tr("apply"), leftContent() + half + 4, contentTop + 29, half, this::applyFields);
+        int y = contentTop + 51;
+        for (JsonElement entry : array(data, "items")) {
+            if (y + 18 > contentEnd + 8) break;
+            JsonObject item = object(entry);
+            String id = text(item, "id", "");
+            String title = text(item, "title", id);
+            String subtitle = text(item, "category", "");
+            long places = number(item, "places", 0);
+            subtitle = join(subtitle, name(text(item, "type", "")), name(text(item, "period", "")),
+                    name(text(item, "status", "")), number(item, "occupied", 0) + "/" + (places == 0 ? "∞" : places),
+                    preview(item), timeRemaining(number(item, "endsAt", 0)));
+            row(title, subtitle, text(item, "icon", ""), y, () -> openChallenge(id));
+            y += 22;
+        }
+        emptyIfNeeded(y);
+        pagination();
+    }
+
+    private void applyFields() {
+        remember();
+        page = 0;
+        offset = 0;
+        refresh();
+    }
+
+    private void openChallenge(String id) {
+        JsonObject options = teamOptions();
+        options.addProperty("id", id);
+        request(Route.INFO, options, response -> {
+            if (!EventNetwork.success(response)) return;
+            if (!id.equals(challengeId) || detail == null) {
+                offset = 0;
+                receiptPlace = 0;
+            }
+            challengeId = id;
+            detail = response;
+            rebuild();
+        });
+    }
+
+    private void challengeLayout() {
+        JsonObject challenge = object(detail, "challenge");
+        List<String> lines = new ArrayList<>();
+        long slots = number(challenge, "places", 0);
+        if (receiptPlace > 0) lines.add(tr("submitted_place", receiptPlace));
+        lines.add(tr("status", name(text(detail, "status", ""))));
+        lines.add(tr("progress", number(detail, "occupied", 0), slots == 0 ? "∞" : Long.toString(slots)));
+        lines.add(tr("period", name(text(challenge, "period", ""))) + "  " + timeRemaining(number(detail, "endsAt", 0)));
+        paragraph(lines, "", text(challenge, "description", ""));
+        paragraph(lines, tr("rules"), text(challenge, "rules", ""));
+        JsonObject team = object(detail, "team");
+        lines.add(tr("team_name", text(team, "name", "—")));
+        lines.add(tr("recipient", name(text(challenge, "recipient", "SUBMITTER"))));
+        lines.add(tr("submitter", name(text(challenge, "submitter", "ANY_MEMBER"))));
+        lines.add(tr("next_place", number(detail, "nextPlace", 0)));
+        String prize = preview(detail);
+        if (!prize.isEmpty()) lines.add(tr("prize", prize));
+        if (detail.has("hasItems")) lines.add(tr("inventory", tr(flag(detail, "hasItems", false) ? "yes" : "no")));
+        List<JsonObject> conditions = new ArrayList<>();
+        conditions(array(challenge, "conditions"), conditions);
+        String conditionIcon = text(challenge, "icon", "");
+        for (JsonObject condition : conditions) {
+            String item = text(condition, "item", "");
+            if (conditionIcon.isEmpty()) conditionIcon = item;
+            lines.add(tr("required_item", number(condition, "count", 1), item)
+                    + (flag(condition, "consume", false) ? "  •  " + tr("consumed") : ""));
+        }
+        if (!flag(detail, "eligible", false)) {
+            String reason = text(detail, "reason", "event_unavailable");
+            paragraph(lines, tr("unavailable"), translate("teamevents.result." + reason, reason.replace('_', ' ')));
+        }
+        icon(conditionIcon, 0, right - 29, top + 5);
+        displayLines(lines, contentTop + 6, contentEnd + 4);
+        int half = (inner - 4) / 2;
+        button(tr("back"), leftContent(), bottom - 36, half, () -> {
+            detail = null;
+            challengeId = "";
+            offset = 0;
+            rebuild();
+        });
+        accent(button(tr("submit"), leftContent() + half + 4, bottom - 36, half,
+                flag(detail, "eligible", false) ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
+    }
+
+    private void submitChallenge() {
+        JsonObject options = teamOptions();
+        options.addProperty("id", challengeId);
+        request(Route.SUBMIT, options, response -> {
+            if (EventNetwork.success(response)) {
+                receiptPlace = number(response, "place", 0);
+                detail.addProperty("eligible", false);
+                detail.addProperty("reason", "participant_locked");
+                rebuild();
+                result("submitted", true);
+            }
+        });
+    }
+
+    private void teamLayout() {
+        JsonObject team = object(data, "team");
+        String source = text(team, "source", "");
+        String title = text(team, "name", tr("team_none"));
+        List<String> lines = new ArrayList<>();
+        if (!source.isEmpty()) lines.add(tr("team_name", title) + "  •  " + name(source));
+        for (JsonElement entry : array(team, "members")) {
+            JsonObject member = object(entry);
+            lines.add("• " + text(member, "name", text(member, "id", "")) + "  •  " + name(text(member, "role", "MEMBER")));
+        }
+        for (JsonElement entry : array(data, "invites")) {
+            JsonObject invitation = object(entry);
+            lines.add(tr("invite", text(invitation, "name", ""), text(invitation, "teamId", text(invitation, "id", ""))));
+        }
+        for (JsonElement entry : array(data, "choices")) {
+            JsonObject choice = object(entry);
+            lines.add(tr("team_choice", text(choice, "name", ""), text(choice, "id", "")));
+        }
+        int y = contentTop + 4;
+        displayLines(lines, y, contentEnd - 34);
+        int cell = (inner - 6) / 4;
+        int toolY = bottom - 77;
+        boolean skyblock = "SKYBLOCK".equals(source);
+        boolean standalone = "STANDALONE".equals(source);
+        teamButton("create", 0, cell, toolY, !standalone && !skyblock,
+                () -> singleField(Route.CREATE_TEAM, "create", "team_name_input", "name"));
+        teamButton("rename", 1, cell, toolY, standalone || skyblock,
+                () -> singleField(Route.RENAME, "rename", "team_name_input", "name"));
+        teamButton("invite_action", 2, cell, toolY, standalone,
+                () -> singleField(Route.INVITE, "invite_action", "player", "player"));
+        teamButton("choose_team", 3, cell, toolY, array(data, "choices").size() > 0, this::chooseTeam);
+        teamButton("accept", 0, cell, toolY + 20, array(data, "invites").size() > 0,
+                () -> chooseInvite(Route.ACCEPT));
+        teamButton("decline", 1, cell, toolY + 20, array(data, "invites").size() > 0,
+                () -> chooseInvite(Route.DECLINE));
+        teamButton("kick", 2, cell, toolY + 20, standalone,
+                () -> singleField(Route.KICK, "kick", "player", "player"));
+        teamButton("transfer", 3, cell, toolY + 20, standalone,
+                () -> singleField(Route.TRANSFER, "transfer", "player", "player"));
+        teamButton("select_submitter", 0, cell, toolY + 40, standalone || skyblock,
+                () -> pairFields(Route.SELECT, "select_submitter", "challenge_id", "id", "player", "player"));
+        teamButton("select_recipient", 1, cell, toolY + 40, standalone || skyblock,
+                () -> pairFields(Route.RECIPIENT, "select_recipient", "challenge_id", "id", "player", "player"));
+        teamButton("leave", 2, cell, toolY + 40, standalone,
+                () -> ask(tr("leave_confirm"), () -> mutate(Route.LEAVE, new JsonObject())));
+        teamButton("disband", 3, cell, toolY + 40, standalone,
+                () -> ask(tr("disband_confirm"), () -> confirmed(Route.DISBAND, new JsonObject(),
+                        tr("disband_confirm"), this::finishMutation)));
+    }
+
+    private void teamButton(String label, int col, int width, int y, boolean enabled, Runnable action) {
+        button(tr(label), leftContent() + col * (width + 2), y, width, enabled ? action : null);
+    }
+
+    private void chooseTeam() {
+        open(new ChoiceScreen(network, this, tr("choose_team"), array(data, "choices"), choice -> {
+            selectedTeam = text(choice, "id", "");
+            refreshPending = true;
+        }));
+    }
+
+    private void chooseInvite(Route route) {
+        open(new ChoiceScreen(network, this, tr(route == Route.ACCEPT ? "accept" : "decline"),
+                array(data, "invites"), invite -> mutate(route, with("teamId", text(invite, "teamId", text(invite, "id", ""))))));
+    }
+
+    private JsonObject teamOptions() {
+        return selectedTeam.isEmpty() ? new JsonObject() : with("teamId", selectedTeam);
+    }
+
+    private void rankingLayout() {
+        int half = (inner - 8) / 2;
+        caption(tr("challenge_id"), leftContent(), contentTop, half, MUTED);
+        caption(tr("ranking_period"), leftContent() + half + 8, contentTop, half, MUTED);
+        primary = input(rankingId, leftContent(), contentTop + 11, half, 48);
+        secondary = input(rankingPeriod, leftContent() + half + 8, contentTop + 11, half, 80);
+        int third = (inner - 6) / 3;
+        button(name(rankingScope), leftContent(), contentTop + 28, third, () -> {
+            rankingScope = "PLAYER".equals(rankingScope) ? "TEAM" : "PLAYER";
+            applyFields();
+        });
+        button(name(rankingMetric), leftContent() + third + 3, contentTop + 28, third, () -> {
+            rankingMetric = "COUNT".equals(rankingMetric) ? "POINTS" : "COUNT";
+            applyFields();
+        });
+        button(tr("apply"), leftContent() + (third + 3) * 2, contentTop + 28, third, this::applyFields);
+        resultRows(contentTop + 50);
+        pagination();
+    }
+
+    private void historyLayout() {
+        resultRows(contentTop + 8);
+        pagination();
+    }
+
+    private void resultRows(int y) {
+        for (JsonElement entry : array(data, "items")) {
+            if (y + 18 > contentEnd + 7) break;
+            JsonObject row = object(entry);
+            JsonObject team = object(row, "team");
+            String title = tr("ranking_row", number(row, "place", 0), text(row, "title", text(row, "name", text(row, "id", ""))));
+            String subtitle = join(text(row, "submitter", ""), text(team, "name", ""), date(number(row, "at", 0)),
+                    text(row, "count", ""), tr("points", number(row, "points", 0)));
+            row(title, subtitle, "", y, () -> {
+                selectedResult = row;
+                offset = 0;
+                rebuild();
+            });
+            y += 22;
+        }
+        emptyIfNeeded(y);
+    }
+
+    private void resultLayout() {
+        JsonObject row = selectedResult;
+        List<String> lines = new ArrayList<>();
+        lines.add(tr("next_place", number(row, "place", 0)));
+        lines.add(tr("period", text(row, "period", "")));
+        lines.add(tr("submitted_at", date(number(row, "at", 0))));
+        lines.add(tr("submitted_by", text(row, "submitter", text(row, "name", ""))));
+        lines.add(tr("points", number(row, "points", 0)));
+        JsonObject team = object(row, "team");
+        if (team.has("name")) lines.add(tr("team_name", text(team, "name", "")));
+        for (JsonElement entry : array(team, "members")) {
+            JsonObject member = object(entry);
+            lines.add("• " + text(member, "name", text(member, "id", "")) + "  •  " + name(text(member, "role", "MEMBER")));
+        }
+        if (flag(row, "disqualified", false)) lines.add(tr("disqualified"));
+        for (JsonElement entry : array(row, "rewards")) {
+            JsonObject reward = object(entry);
+            lines.add(tr("prize", rewardLabel(reward)));
+        }
+        displayLines(lines, contentTop + 4, contentEnd + 4);
+        int half = (inner - 4) / 2;
+        button(tr("back"), leftContent(), bottom - 36, half, () -> {
+            selectedResult = null;
+            offset = 0;
+            rebuild();
+        });
+        long id = number(row, "submissionId", 0);
+        if (adminView == Route.ADMIN_RESULTS && id > 0 && !flag(row, "disqualified", false)) {
+            button(tr("disqualify"), leftContent() + half + 4, bottom - 36, half,
+                    () -> confirmed(Route.ADMIN_DISQUALIFY, withNumber("submissionId", id),
+                            tr("disqualify_confirm"), this::finishMutation));
+        }
+    }
+
+    private void rewardsLayout() {
+        int y = contentTop + 8;
+        for (JsonElement entry : array(data, "items")) {
+            if (y + 18 > contentEnd + 7) break;
+            JsonObject reward = object(entry);
+            long id = number(reward, "id", 0);
+            String state = text(reward, "status", "");
+            String title = "#" + id + "  •  " + name(text(reward, "type", "")) + "  × " + number(reward, "amount", 0);
+            String reason = text(reward, "reason", "");
+            String subtitle = join(name(state), text(reward, "eventId", ""), reason.isEmpty() ? "" :
+                    translate("teamevents.result." + reason, reason.replace('_', ' ')));
+            row(title, subtitle, text(reward, "item", ""), y, "PENDING".equals(state) && id > 0
+                    ? () -> mutate(Route.CLAIM, withNumber("id", id)) : null);
+            y += 22;
+        }
+        emptyIfNeeded(y);
+        pagination();
+    }
+
+    private void adminLayout() {
+        int third = (inner - 6) / 3;
+        button(tr("create"), leftContent(), contentTop + 3, third,
+                () -> open(new ChallengeEditor(network, this, "", true)));
+        button(tr("import"), leftContent() + third + 3, contentTop + 3, third,
+                () -> singleField(Route.ADMIN_IMPORT, "import", "challenge_id", "id"));
+        button(tr("operations"), leftContent() + (third + 3) * 2, contentTop + 3, third,
+                () -> showAdmin(Route.ADMIN_OPERATIONS, ""));
+        button(tr("audit"), leftContent(), contentTop + 23, third, () -> showAdmin(Route.ADMIN_AUDIT, ""));
+        button(tr("inspect"), leftContent() + third + 3, contentTop + 23, third,
+                () -> beginForm(tr("inspect"), new String[]{"player"}, values -> showAdmin(Route.ADMIN_INSPECT, values[0])));
+        button(tr("tools"), leftContent() + (third + 3) * 2, contentTop + 23, third,
+                () -> open(new AdminTools(network, this)));
+        int y = contentTop + 46;
+        for (JsonElement entry : array(data, "items")) {
+            if (y + 18 > contentEnd + 7) break;
+            JsonObject row = object(entry);
+            String id = text(row, "id", "");
+            row(text(row, "title", id), join(id, name(text(row, "status", "")), name(text(row, "type", ""))),
+                    text(row, "icon", ""), y, () -> open(new ChallengeEditor(network, this, id, false)));
+            y += 22;
+        }
+        emptyIfNeeded(y);
+        pagination();
+    }
+
+    private void showAdmin(Route route, String focus) {
+        prepareAdmin(route, focus);
+        rebuild();
+    }
+
+    void prepareAdmin(Route route, String focus) {
+        tab = Tab.ADMIN;
+        form = null;
+        selectedResult = null;
+        adminFocus = focus;
+        adminView = route;
+        page = 0;
+        offset = 0;
+        data = new JsonObject();
+        refreshPending = true;
+    }
+    private void adminViewLayout() {
+        int y = contentTop + 25;
+        button(tr("back"), leftContent(), contentTop + 3, Math.min(95, inner / 2), () -> selectTab(Tab.ADMIN));
+        if (adminView == Route.ADMIN_RESULTS || adminView == Route.ADMIN_INSPECT) {
+            resultRows(y);
+        } else {
+            for (JsonElement entry : array(data, "items")) {
+                if (y + 18 > contentEnd + 7) break;
+                JsonObject row = object(entry);
+                String id = text(row, "operation", text(row, "id", ""));
+                String subtitle = join(name(text(row, "status", text(row, "state", ""))), text(row, "eventId", ""),
+                        date(number(row, "at", number(row, "createdAt", 0))));
+                String title = text(row, "action", id);
+                row(title, subtitle, "", y, adminView == Route.ADMIN_OPERATIONS && id.length() == 36
+                        ? () -> confirmed(Route.ADMIN_RESOLVE, with("operation", id), tr("resolve_confirm"), this::finishMutation)
+                        : null);
+                y += 22;
+            }
+            emptyIfNeeded(y);
+        }
+        pagination();
+    }
+
+    private void singleField(Route route, String title, String label, String key) {
+        beginForm(tr(title), new String[]{label}, values -> {
+            JsonObject options = route == Route.RENAME ? teamOptions() : new JsonObject();
+            options.addProperty(key, values[0]);
+            mutate(route, options);
+        });
+    }
+
+    private void pairFields(Route route, String title, String first, String key1, String second, String key2) {
+        beginForm(tr(title), new String[]{first, second}, values -> {
+            JsonObject options = teamOptions();
+            options.addProperty(key1, values[0]);
+            options.addProperty(key2, values[1]);
+            mutate(route, options);
+        });
+    }
+
+    private void beginForm(String title, String[] labels, Consumer<String[]> submit) {
+        form = new Form(title, labels, submit);
+        clearBanner();
+        rebuild();
+    }
+
+    private void formLayout() {
+        int y = contentTop + 6;
+        for (int i = 0; i < form.fields.length; i++) {
+            caption(tr(form.fields[i]), leftContent(), y, inner, MUTED);
+            GuiTextField box = input(form.values[i], leftContent(), y + 12, inner, 120);
+            if (i == 0) primary = box;
+            else secondary = box;
+            y += 33;
+        }
+        if (primary != null) primary.setFocused(true);
+        int half = (inner - 4) / 2;
+        button(tr("cancel"), leftContent(), bottom - 36, half, () -> {
+            form = null;
+            rebuild();
+        });
+        accent(button(tr("apply"), leftContent() + half + 4, bottom - 36, half, () -> {
+            remember();
+            form.action.accept(form.values.clone());
+        }));
+    }
+
+    private void mutate(Route route, JsonObject options) {
+        request(route, options, this::finishMutation);
+    }
+
+    private void finishMutation(JsonObject response) {
+        if (!EventNetwork.success(response)) return;
+        form = null;
+        selectedResult = null;
+        offset = 0;
+        result(text(response, "code", "ok"), true);
+        refreshPending = true;
+        rebuild();
+    }
+
+    private void row(String title, String subtitle, String item, int y, Runnable operation) {
+        int itemSpace = item.isEmpty() ? 0 : 20;
+        String display = join(title, subtitle);
+        button(display, leftContent() + itemSpace, y, inner - itemSpace, operation);
+        if (!item.isEmpty()) icon(item, 0, leftContent() + 1, y + 1);
+    }
+
+    private void emptyIfNeeded(int y) {
+        if (array(data, "items").size() == 0 && !busy()) caption(tr("empty"), leftContent(), y + 3, inner, MUTED);
+    }
+
+    private void pagination() {
+        int y = bottom - 36;
+        int third = (inner - 6) / 3;
+        button("‹", leftContent(), y, third, page > 0 ? () -> changePage(-1) : null);
+        caption(tr("page", page + 1), leftContent() + third + 8, y + 6, third - 8, MUTED);
+        button("›", leftContent() + (third + 3) * 2, y, third, flag(data, "more", false) ? () -> changePage(1) : null);
+    }
+
+    private void changePage(int change) {
+        remember();
+        page += change;
+        refresh();
+    }
+
+    @Override
+    protected void scroll(int lines) {
+        if (detail != null || selectedResult != null || tab == Tab.TEAM && form == null) {
+            offset = Math.max(0, offset + lines);
+            rebuild();
+        } else if (form == null && (lines < 0 && page > 0 || lines > 0 && flag(data, "more", false))) {
+            changePage(lines);
+        }
+    }
+
+    private void displayLines(List<String> lines, int top, int end) {
+        int shown = Math.max(1, (end - top) / 11);
+        offset = Math.min(offset, Math.max(0, lines.size() - shown));
+        for (int i = 0; i < shown && offset + i < lines.size(); i++) {
+            caption(lines.get(offset + i), leftContent(), top + i * 11, inner - 4, i == 0 ? MINT : INK);
+        }
+    }
+
+    private void paragraph(List<String> lines, String label, String paragraph) {
+        if (paragraph.isEmpty()) return;
+        if (!label.isEmpty()) lines.add(label);
+        for (Object line : fontRendererObj.listFormattedStringToWidth(paragraph, inner - 6)) lines.add(line.toString());
+    }
+
+    private static void conditions(Iterable<JsonElement> items, List<JsonObject> result) {
+        for (JsonElement entry : items) {
+            JsonObject condition = object(entry);
+            if ("MULTIPLE_ITEMS".equals(text(condition, "type", ""))) conditions(array(condition, "items"), result);
+            else result.add(condition);
+        }
+    }
+
+    private static String preview(JsonObject data) {
+        List<String> prizes = new ArrayList<>();
+        for (JsonElement entry : array(data, "rewards")) {
+            if (prizes.size() >= 3) break;
+            prizes.add(rewardLabel(object(entry)));
+        }
+        return String.join(", ", prizes);
+    }
+
+    private static String rewardLabel(JsonObject reward) {
+        return number(reward, "amount", 0) + " " + text(reward, "currency",
+                text(reward, "item", name(text(reward, "type", ""))));
+    }
+
+    private static String label(String filter) {
+        return tr("filter_" + filter.toLowerCase(Locale.ROOT));
+    }
+
+    private static String join(String... values) {
+        List<String> nonEmpty = new ArrayList<>();
+        for (String value : values) if (!value.isEmpty()) nonEmpty.add(value);
+        return String.join("  •  ", nonEmpty);
+    }
+
+    private static String date(long at) {
+        return at > 0 ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(at)) : "—";
+    }
+
+    private static String timeRemaining(long until) {
+        long left = until - System.currentTimeMillis();
+        if (until <= 0 || left <= 0) return "";
+        long minutes = Math.max(1, left / 60000);
+        return minutes >= 60 ? tr("time_hours", minutes / 60, minutes % 60) : tr("time_minutes", minutes);
+    }
+
+    static JsonObject withNumber(String key, long value) {
+        JsonObject result = new JsonObject();
+        result.addProperty(key, value);
+        return result;
+    }
+}
+
+
