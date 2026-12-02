@@ -1,11 +1,15 @@
 package ru.spark108.teamevents.client;
 
 import com.google.gson.JsonObject;
+import cpw.mods.fml.client.registry.ClientRegistry;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.settings.KeyBinding;
+import org.lwjgl.input.Keyboard;
+import ru.spark108.teamevents.command.EventCommand;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
 
@@ -18,6 +22,7 @@ import static ru.spark108.teamevents.network.ViewData.text;
 
 public final class ClientUi {
     private final EventNetwork network;
+    private final KeyBinding openChallenges = new KeyBinding("teamevents.key.open", Keyboard.KEY_K, "teamevents.key.category");
     private final Map<String, String> invitations = new LinkedHashMap<>();
     private JsonObject deferredOpen;
     private boolean wasOpen;
@@ -28,6 +33,7 @@ public final class ClientUi {
 
     public static void install(EventNetwork network) {
         ClientUi ui = new ClientUi(network);
+        ClientRegistry.registerKeyBinding(ui.openChallenges);
         network.installClient(ui::receive);
         FMLCommonHandler.instance().bus().register(ui);
     }
@@ -87,6 +93,7 @@ public final class ClientUi {
     public void clientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft client = Minecraft.getMinecraft();
+        boolean openRequested = openChallenges.isPressed();
         if (client.thePlayer == null || client.theWorld == null) {
             invitations.clear();
             deferredOpen = null;
@@ -98,6 +105,7 @@ public final class ClientUi {
             deferredOpen = null;
         }
         showInvitation(client);
+        if (openRequested && client.currentScreen == null) client.thePlayer.sendChatMessage("/" + EventCommand.NAME);
         boolean open = underlying(client.currentScreen) instanceof EventScreen;
         if (wasOpen && !open) {
             network.send(Route.UI_CLOSE, UUID.randomUUID(), new JsonObject());

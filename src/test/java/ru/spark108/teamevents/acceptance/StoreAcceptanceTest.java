@@ -111,6 +111,11 @@ public final class StoreAcceptanceTest {
         assertEquals(2, rows.size());
         assertEquals("Bob", string(rows.get(0).getAsJsonObject(), "name"));
         assertEquals("Alice", string(rows.get(1).getAsJsonObject(), "name"));
+        assertFalse(rows.get(0).getAsJsonObject().get("own").getAsBoolean());
+        assertFalse(rows.get(1).getAsJsonObject().get("own").getAsBoolean());
+        JsonArray aliceRows = success(call(alice, "challenge.standings", id("plain"))).getAsJsonArray("items");
+        assertFalse(aliceRows.get(0).getAsJsonObject().get("own").getAsBoolean());
+        assertTrue(aliceRows.get(1).getAsJsonObject().get("own").getAsBoolean());
     }
 
     @Test
@@ -147,6 +152,14 @@ public final class StoreAcceptanceTest {
         submit(bob, "team_event", UUID.randomUUID(), null);
         success(call(alice, "team.rename", fields("name", "Winter")));
         success(call(alice, "team.transfer", fields("player", bob.name)));
+        JsonObject standings = id("team_event");
+        standings.addProperty("size", 2);
+        for (Actor viewer : new Actor[] {alice, bob, cara}) {
+            JsonArray rows = success(call(viewer, "challenge.standings", standings)).getAsJsonArray("items");
+            assertEquals(viewer != cara, rows.get(0).getAsJsonObject().get("own").getAsBoolean());
+            assertTrue(rows.get(1).getAsJsonObject().get("vacant").getAsBoolean());
+            assertFalse(rows.get(1).getAsJsonObject().has("own"));
+        }
         fail(store.reserve(bob, UUID.randomUUID(), id("team_event"), null));
 
         success(call(alice, "team.leave", new JsonObject()));

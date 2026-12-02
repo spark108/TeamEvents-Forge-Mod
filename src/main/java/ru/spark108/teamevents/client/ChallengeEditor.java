@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.gui.GuiTextField;
+import org.lwjgl.input.Keyboard;
 import ru.spark108.teamevents.item.ChallengeCertificate;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
@@ -67,6 +68,7 @@ final class ChallengeEditor extends EventScreen {
     private JsonObject draft;
     private JsonObject target;
     private Section section = Section.GENERAL;
+    private String expandedText;
     private GuiTextField cloneField;
     private long revision = -1;
     private int index;
@@ -95,6 +97,7 @@ final class ChallengeEditor extends EventScreen {
 
     @Override
     protected String heading() {
+        if (expandedText != null) return fieldLabel(expandedText);
         return tr(create ? "editor_create" : "editor_edit", draft == null ? initialId : text(draft, "title", initialId));
     }
 
@@ -103,6 +106,10 @@ final class ChallengeEditor extends EventScreen {
         fields.clear();
         cloneField = null;
         target = draft;
+        if (expandedText != null) {
+            fullTextEditor();
+            return;
+        }
         int count = Section.values().length;
         int columns = count / navigationRows();
         int buttonWidth = (inner - (columns - 1) * gap()) / columns;
@@ -145,10 +152,17 @@ final class ChallengeEditor extends EventScreen {
     }
 
     @Override protected int navigationRows() { return width < 540 ? 2 : 1; }
+    @Override protected int panelTop() { return expandedText == null ? super.panelTop() : navigationY(); }
 
     @Override
     protected void scroll(int lines) {
-        scrollTo(sectionScroll + lines * lineHeight());
+        if (expandedText == null) scrollTo(sectionScroll + lines * lineHeight());
+    }
+
+    @Override
+    protected void keyTyped(char character, int code) {
+        if (expandedText != null && code == Keyboard.KEY_ESCAPE) changeTextView(null);
+        else super.keyTyped(character, code);
     }
 
     private void scrollTo(int position) {
@@ -170,8 +184,38 @@ final class ChallengeEditor extends EventScreen {
     }
 
     private void descriptions() {
-        row("description", Format.MULTILINE, null, null);
-        row("rules", Format.MULTILINE, null, null);
+        expandableText("description");
+        expandableText("rules");
+    }
+
+    private void expandableText(String key) {
+        String label = tr("expand_text_editor");
+        int expandWidth = Math.min(inner / 2, textWidth(label) + 24);
+        caption(fieldLabel(key), leftContent(), controlY + (buttonHeight() - textHeight()) / 2,
+                inner - expandWidth - gap(), MUTED);
+        button(label, rightContent() - expandWidth, controlY, expandWidth, () -> changeTextView(key));
+        controlY += buttonStep();
+        textField(key, Format.MULTILINE, leftContent(), controlY, inner, areaHeight());
+        controlY += areaHeight() + gap();
+    }
+
+    private void fullTextEditor() {
+        int top = panelTop();
+        textField(expandedText, Format.MULTILINE, leftContent(), top, inner, contentEnd - top);
+        String label = tr("done_text_editor");
+        int doneWidth = Math.min(inner, Math.max(108, textWidth(label) + 24));
+        button(label, rightContent() - doneWidth, footerY(), doneWidth, () -> changeTextView(null));
+    }
+
+    private void changeTextView(String key) {
+        remember();
+        if (key != null) {
+            Map<String, TextArea.State> views = textStates.get(target);
+            TextArea.State state = views.get(key);
+            views.put(key, new TextArea.State(state.anchor, state.caret, state.firstLine, true));
+        }
+        expandedText = key;
+        rebuild();
     }
 
     private void schedule() {
@@ -345,22 +389,27 @@ final class ChallengeEditor extends EventScreen {
     }
 
     private void field(String key, Format format, int x, int width) {
-        String label = fieldLabel(key);
-        caption(label, x, controlY, width, MUTED);
-        String fallback = format == Format.INTEGER || format == Format.DATE ? "0" : "";
-        String value = uncommitted.getOrDefault(key, text(target, key, fallback));
+        caption(fieldLabel(key), x, controlY, width, MUTED);
         int y = controlY + fieldOffset();
         if (format == Format.MULTILINE || format == Format.WRAPPED_COMMAND) {
-            int limit = format == Format.WRAPPED_COMMAND ? 512 : "nbt".equals(key) ? 4096 : 2000;
-            Map<String, TextArea.State> views = textStates.get(target);
-            TextArea.State state = views == null ? null : views.get(key);
-            TextArea area = textArea(value, x, y, width - 2, limit, format == Format.MULTILINE, state);
-            fields.put(key, new Field(null, area, format));
+            textField(key, format, x, y, width, areaHeight());
         } else {
+            String fallback = format == Format.INTEGER || format == Format.DATE ? "0" : "";
+            String value = uncommitted.getOrDefault(key, text(target, key, fallback));
             int limit = format == Format.INTEGER ? 20 : format == Format.DATE ? 32 : 160;
             fields.put(key, new Field(input(value, x, y, width - 2, limit), null, format));
         }
     }
+
+    private void textField(String key, Format format, int x, int y, int width, int height) {
+        String value = uncommitted.getOrDefault(key, text(target, key, ""));
+        int limit = format == Format.WRAPPED_COMMAND ? 512 : "nbt".equals(key) ? 4096 : 2000;
+        Map<String, TextArea.State> views = textStates.get(target);
+        TextArea.State state = views == null ? null : views.get(key);
+        TextArea area = textArea(value, x, y, width - 2, height, limit, format == Format.MULTILINE, state);
+        fields.put(key, new Field(null, area, format));
+    }
+
     private void select(String key, int col, int columns, String... options) {
         String current = text(target, key, options[0]);
         operation(fieldLabel(key) + ": " + name(current), col, columns, () -> {

@@ -31,17 +31,20 @@ final class Ranking {
         long rankLimit = ChallengeRules.rankedPlaces(challenge);
         boolean ranked = rankLimit > 0;
         long occupied = challenges.occupied(id, period);
-        String where = " FROM submissions WHERE challenge_id = ? AND period_key = ? AND disqualified = 0";
-        long total = ranked ? Math.max(occupied, rankLimit) : sql.scalar("SELECT COUNT(*)" + where, id, period);
+        String from = " FROM submissions s";
+        String where = " WHERE s.challenge_id = ? AND s.period_key = ? AND s.disqualified = 0";
+        long total = ranked ? Math.max(occupied, rankLimit) : sql.scalar("SELECT COUNT(*)" + from + where, id, period);
         int size = (int) number(input, "size", 10, 1, 50);
         long offset = number(input, "offset", 0, 0, Long.MAX_VALUE - 50);
         if (offset >= total) offset = total == 0 ? 0 : (total - 1) / size * size;
         int count = (int) Math.min(size, total - offset);
-        String columns = "SELECT place,participation,snapshot";
-        List<JsonObject> found = ranked ? sql.select(columns + where + " AND place > ? AND place <= ? ORDER BY place",
-                Ranking::standing, id, period, offset, offset + count)
-                : sql.select(columns + where + " ORDER BY place LIMIT ? OFFSET ?",
-                Ranking::standing, id, period, count, offset);
+        String viewer = actor.player ? actor.id.toString() : "";
+        String entries = "SELECT s.place,s.participation,s.snapshot,m.player_uuid AS viewer" + from
+                + " LEFT JOIN submission_members m ON m.submission_id = s.id AND m.player_uuid = ?" + where;
+        List<JsonObject> found = ranked ? sql.select(entries + " AND s.place > ? AND s.place <= ? ORDER BY s.place",
+                Ranking::standing, viewer, id, period, offset, offset + count)
+                : sql.select(entries + " ORDER BY s.place LIMIT ? OFFSET ?",
+                Ranking::standing, viewer, id, period, count, offset);
 
         JsonArray rows = new JsonArray();
         if (ranked) {
@@ -74,6 +77,7 @@ final class Ranking {
         JsonObject snapshot = parse(row.getString("snapshot"));
         JsonObject result = new JsonObject();
         result.addProperty("place", row.getLong("place"));
+        result.addProperty("own", row.getString("viewer") != null);
         if ("TEAM".equals(row.getString("participation"))) {
             JsonObject team = Teams.teamSummary(snapshot.getAsJsonObject("team"), 0);
             result.add("name", team.get("name"));

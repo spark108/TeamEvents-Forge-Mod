@@ -34,6 +34,7 @@ import static ru.spark108.teamevents.network.ViewData.text;
 import static ru.spark108.teamevents.network.ViewData.with;
 
 public final class EventCommand extends CommandBase {
+    public static final String NAME = "te";
     private static final String[] ACTIONS = {"help", "list", "info", "submit", "top", "history", "rewards",
             "team", "admin", "create", "edit", "clone", "delete", "enable", "disable", "pause", "inspect",
             "reset", "sync", "backup", "reload", "reward", "wipe", "import", "export", "certificate", "results",
@@ -65,7 +66,7 @@ public final class EventCommand extends CommandBase {
         this.language = language;
     }
 
-    @Override public String getCommandName() { return "ti"; }
+    @Override public String getCommandName() { return NAME; }
     @Override public String getCommandUsage(ICommandSender sender) { return "teamevents.command.usage"; }
     @Override public int getRequiredPermissionLevel() { return 0; }
 
@@ -86,7 +87,7 @@ public final class EventCommand extends CommandBase {
             case "help":
                 message(sender, "teamevents.command.help.player");
                 message(sender, "teamevents.command.help.team");
-                if (sender.canCommandSenderUseCommand(2, "ti")) message(sender, "teamevents.command.help.admin");
+                if (sender.canCommandSenderUseCommand(2, NAME)) message(sender, "teamevents.command.help.admin");
                 break;
             case "list": show(sender, Route.LIST, page(arguments, 1)); break;
             case "info": {

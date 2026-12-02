@@ -169,6 +169,7 @@ abstract class EventScreen extends GuiScreen {
     protected void scroll(int lines, int x, int y) { scroll(lines); }
     protected boolean enter() { return false; }
     protected int navigationRows() { return 1; }
+    protected int panelTop() { return contentTop; }
     protected boolean centeredDialog() { return false; }
     protected void drawBackdrop(float delta) { drawRect(0, 0, width, height, GuiArtwork.BACKDROP); }
     void invalidated() {}
@@ -323,8 +324,8 @@ abstract class EventScreen extends GuiScreen {
         return box;
     }
 
-    final TextArea textArea(String value, int x, int y, int width, int limit, boolean allowLineBreaks, TextArea.State state) {
-        int height = areaHeight();
+    final TextArea textArea(String value, int x, int y, int width, int height, int limit,
+                            boolean allowLineBreaks, TextArea.State state) {
         TextArea box = new TextArea(fontRendererObj, x, y, width, height, lineHeight(),
                 value, limit, allowLineBreaks, withinBody(y, height), state);
         textAreas.add(box);
@@ -401,6 +402,7 @@ abstract class EventScreen extends GuiScreen {
     final int navigationY() { return headerHeight + gap(); }
     final int footerY() { return footer; }
     final int gap() { return compact ? 5 : 8; }
+    final int textWidth(String text) { return fontRendererObj.getStringWidth(text); }
     final int textHeight() { return fontRendererObj.FONT_HEIGHT; }
     final int lineHeight() { return textHeight() + (compact ? 5 : 7); }
     final int buttonHeight() { return compact ? 22 : 30; }
@@ -461,7 +463,7 @@ abstract class EventScreen extends GuiScreen {
         GuiArtwork.surface(frameLeft, frameTop, width - frameLeft, frameBottom,
                 16, PAPER, GuiArtwork.FRAME_OUTLINE);
         if (!centeredDialog()) {
-            GuiArtwork.surface(leftContent() - 7, contentTop - gap() / 2,
+            GuiArtwork.surface(leftContent() - 7, panelTop() - gap() / 2,
                     rightContent() + 10, frameBottom - 4, 12, GuiArtwork.TABLE_SURFACE, GuiArtwork.TABLE_OUTLINE);
         }
         float titleScale = compact || centeredDialog() ? 1.15F : 1.5F;

@@ -359,8 +359,7 @@ final class Dashboard extends EventScreen {
     private void challengeLayout() {
         boolean choose = array(detail, "choices").size() > 1;
         boolean needsTeam = choose && selectedTeam.isEmpty();
-        challengeDetails.layout(detail, standings, receiptPlace, teamDisplayName(object(detail, "team"), "—"),
-                needsTeam, this::changeStandingsPage);
+        challengeDetails.layout(detail, standings, receiptPlace, needsTeam, this::changeStandingsPage);
         int cell = choose ? (inner - 8) / 3 : (inner - 4) / 2;
         button(tr("back"), leftContent(), footerY(), cell, () -> {
             detail = null;

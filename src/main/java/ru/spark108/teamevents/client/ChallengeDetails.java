@@ -29,6 +29,8 @@ final class ChallengeDetails {
     private static final int SUCCESS = GuiArtwork.TAB_ACTIVE;
     private static final int WARNING_SURFACE = 0xFF33272F;
     private static final int SUCCESS_SURFACE = 0xFF20352F;
+    private static final int VACANT_SURFACE = 0xFF191D27;
+    private static final int VACANT_REWARD = 0xFFC4AE72;
     private final EventScreen screen;
     private int offset, maximum;
 
@@ -50,8 +52,7 @@ final class ChallengeDetails {
         }
     }
 
-    void layout(JsonObject detail, JsonObject standings, long receiptPlace, String teamName,
-                boolean needsTeam, IntConsumer changePage) {
+    void layout(JsonObject detail, JsonObject standings, long receiptPlace, boolean needsTeam, IntConsumer changePage) {
         JsonObject challenge = object(detail, "challenge");
         int top = screen.contentTop;
         int bodyBottom = submissionNotice(detail, receiptPlace, needsTeam, informationWidth());
@@ -71,12 +72,6 @@ final class ChallengeDetails {
             List<Row> prizes = new ArrayList<>();
             for (JsonElement element : array(challenge, "rewards")) prizes.add(reward(object(element)));
             narrative.section(tr("rewards"), "", prizes);
-        }
-
-        if ("TEAM".equals(text(challenge, "type", ""))) {
-            narrative.paragraph(tr("detail_team_submission"), teamName + "\n"
-                    + tr("submitter", name(text(challenge, "submitter", "ANY_MEMBER"))) + "\n"
-                    + tr("recipient", name(text(challenge, "recipient", "SUBMITTER"))));
         }
 
         int shown = Math.max(0, bodyBottom - top);
@@ -120,11 +115,18 @@ final class ChallengeDetails {
 
     private void standings(JsonObject challenge, JsonObject data, boolean ranked, IntConsumer changePage) {
         int x = standingsX();
-        int width = screen.rightContent() - x;
+        int right = screen.rightContent();
+        int width = right - x;
         int pad = screen.gap();
+        int textWidth = width - 2 * pad;
+        int rewardColumn = textWidth * 2 / 5;
         boolean team = "TEAM".equals(text(challenge, "type", ""));
+        int headingY = screen.contentTop + (pad / 2);
+        String rewardHeading = tr("detail_reward_column");
+        int headingWidth = ranked ? Math.min(rewardColumn, screen.textWidth(rewardHeading)) : 0;
         screen.caption(tr(team ? "detail_submitted_teams" : "detail_submitted_players"), x + pad,
-                screen.contentTop + (pad / 2), width - 2 * pad, INK);
+                headingY, ranked ? textWidth - headingWidth - pad : textWidth, INK);
+        if (ranked) screen.caption(rewardHeading, right - pad - headingWidth, headingY, headingWidth, MUTED);
         int y = standingsTop();
         if (data == null || !flag(data, "ok", false) || array(data, "items").size() == 0) {
             String message = data == null ? tr("loading") : flag(data, "ok", false)
@@ -138,22 +140,30 @@ final class ChallengeDetails {
             if (y + step - 3 > standingsPagerY()) break;
             JsonObject row = object(element);
             boolean submitted = row.has("name");
+            boolean vacant = !submitted && flag(row, "vacant", false);
+            boolean own = submitted && flag(row, "own", false);
             String winner = submitted ? Dashboard.teamDisplayName(row, "—")
-                    : tr(flag(row, "vacant", false) ? "detail_vacant_place" : "detail_void_place");
+                    : tr(vacant ? "detail_vacant_place" : "detail_void_place");
             long place = number(row, "place", 0);
-            screen.surface(x, y, x + width, y + step - 3, CARD);
-            screen.caption(ranked ? tr("ranking_row", place, winner) : winner, x + pad, y + pad,
-                    width - 2 * pad, submitted ? INK : MUTED);
+            int bottom = y + step - 3;
+            screen.surface(x, y, right, bottom, own ? SUCCESS_SURFACE : vacant ? VACANT_SURFACE : CARD);
+            if (own) screen.surface(x + 3, y + 4, x + 5, bottom - 4, SUCCESS);
+            int labelY = y + (step - 3 - screen.textHeight()) / 2;
+            int winnerWidth = textWidth;
             if (ranked) {
                 List<String> rewards = new ArrayList<>();
                 for (JsonElement entry : array(challenge, "rewards")) {
                     JsonObject prize = object(entry);
                     if (ChallengeRules.matchesPlace(prize, place)) rewards.add(reward(prize).label);
                 }
-                String prize = rewards.isEmpty() ? tr("detail_no_place_reward") : tr("prize", String.join(", ", rewards));
-                screen.caption(prize, x + pad, y + pad + screen.textHeight() + 4, width - 2 * pad,
-                        rewards.isEmpty() ? MUTED : ACCENT);
+                String prize = rewards.isEmpty() ? tr("detail_no_place_reward") : String.join(", ", rewards);
+                int prizeWidth = Math.min(rewardColumn, screen.textWidth(prize));
+                screen.caption(prize, right - pad - prizeWidth, labelY, prizeWidth,
+                        rewards.isEmpty() ? MUTED : vacant ? VACANT_REWARD : ACCENT);
+                winnerWidth -= prizeWidth + pad;
             }
+            screen.caption(ranked ? tr("ranking_row", place, winner) : winner, x + pad, labelY,
+                    winnerWidth, own ? SUCCESS : submitted ? INK : MUTED);
             y += step;
         }
 
