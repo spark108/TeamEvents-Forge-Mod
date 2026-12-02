@@ -63,6 +63,7 @@ final class Dashboard extends EventScreen {
     private boolean refreshPending;
     private boolean teamHistory;
     private final PlayerRoster teamRoster = new PlayerRoster();
+    private final ChallengeDetails challengeDetails = new ChallengeDetails(this);
     private int rankCheck;
 
     private static final class Form {
@@ -190,6 +191,7 @@ final class Dashboard extends EventScreen {
         adminFocus = "";
         teamHistory = false;
         teamRoster.reset();
+        challengeDetails.reset();
         page = 0;
         offset = 0;
         data = new JsonObject();
@@ -316,7 +318,7 @@ final class Dashboard extends EventScreen {
         request(Route.INFO, options, response -> {
             if (!EventNetwork.success(response)) return;
             if (!id.equals(challengeId) || detail == null) {
-                offset = 0;
+                challengeDetails.reset();
                 receiptPlace = 0;
             }
             challengeId = id;
@@ -327,49 +329,20 @@ final class Dashboard extends EventScreen {
     }
 
     private void challengeLayout() {
-        JsonObject challenge = object(detail, "challenge");
-        List<String> lines = new ArrayList<>();
-        long slots = number(challenge, "places", 0);
-        if (receiptPlace > 0) lines.add(tr("submitted_place", receiptPlace));
-        lines.add(tr("status", name(text(detail, "status", ""))));
-        lines.add(placesLabel(number(detail, "occupied", 0), slots));
-        lines.add(tr("period", name(text(challenge, "period", ""))) + "  " + timeRemaining(number(detail, "endsAt", 0)));
-        paragraph(lines, "", text(challenge, "description", ""));
-        paragraph(lines, tr("rules"), text(challenge, "rules", ""));
-        JsonObject team = object(detail, "team");
-        lines.add(teamDisplayName(team, "—"));
-        lines.add(tr("recipient", name(text(challenge, "recipient", "SUBMITTER"))));
-        lines.add(tr("submitter", name(text(challenge, "submitter", "ANY_MEMBER"))));
-        lines.add(tr("next_place", number(detail, "nextPlace", 0)));
-        String prize = preview(detail);
-        if (!prize.isEmpty()) lines.add(tr("prize", prize));
-        if (detail.has("hasItems")) lines.add(tr("inventory", tr(flag(detail, "hasItems", false) ? "yes" : "no")));
-        List<JsonObject> conditions = new ArrayList<>();
-        conditions(array(challenge, "conditions"), conditions);
-        String conditionIcon = text(challenge, "icon", "");
-        for (JsonObject condition : conditions) {
-            String item = text(condition, "item", "");
-            if (conditionIcon.isEmpty()) conditionIcon = item;
-            lines.add(tr("required_item", number(condition, "count", 1), item)
-                    + (flag(condition, "consume", false) ? "  •  " + tr("consumed") : ""));
-        }
-        if (!flag(detail, "eligible", false)) {
-            String reason = text(detail, "reason", "event_unavailable");
-            paragraph(lines, tr("unavailable"), resultText(reason));
-        }
-        headingIcon(conditionIcon, 0);
-        displayLines(lines, contentTop, contentEnd);
         boolean choose = array(detail, "choices").size() > 1;
+        boolean needsTeam = choose && selectedTeam.isEmpty();
+        challengeDetails.layout(detail, receiptPlace, teamDisplayName(object(detail, "team"), "—"),
+                timeRemaining(number(detail, "endsAt", 0)), needsTeam);
         int cell = choose ? (inner - 8) / 3 : (inner - 4) / 2;
         button(tr("back"), leftContent(), footerY(), cell, () -> {
             detail = null;
             challengeId = "";
-            offset = 0;
+            challengeDetails.reset();
             rebuild();
         });
         if (choose) button(tr("choose_team"), leftContent() + cell + 4, footerY(), cell,
                 () -> chooseTeam(array(detail, "choices")));
-        boolean ready = flag(detail, "eligible", false) && (!choose || !selectedTeam.isEmpty());
+        boolean ready = flag(detail, "eligible", false) && !needsTeam;
         accent(button(tr("submit"), rightContent() - cell, footerY(), cell,
                 ready ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
     }
@@ -848,9 +821,11 @@ final class Dashboard extends EventScreen {
 
     @Override
     protected void scroll(int lines) {
-        if (tab == Tab.TEAM && !teamHistory && form == null) {
+        if (detail != null) {
+            challengeDetails.scroll(lines);
+        } else if (tab == Tab.TEAM && !teamHistory && form == null) {
             teamRoster.scroll(this, lines);
-        } else if (detail != null || selectedResult != null || tab == Tab.TEAM && form == null) {
+        } else if (selectedResult != null || tab == Tab.TEAM && form == null) {
             offset = Math.max(0, offset + lines);
             rebuild();
         } else if (form == null && (lines < 0 && page > 0 || lines > 0 && flag(data, "more", false))) {
@@ -871,20 +846,6 @@ final class Dashboard extends EventScreen {
         if (offset == position) return;
         offset = position;
         rebuild();
-    }
-
-    private void paragraph(List<String> lines, String label, String paragraph) {
-        if (paragraph.isEmpty()) return;
-        if (!label.isEmpty()) lines.add(label);
-        lines.addAll(wrap(paragraph, inner - 6));
-    }
-
-    private static void conditions(Iterable<JsonElement> items, List<JsonObject> result) {
-        for (JsonElement entry : items) {
-            JsonObject condition = object(entry);
-            if ("MULTIPLE_ITEMS".equals(text(condition, "type", ""))) conditions(array(condition, "items"), result);
-            else result.add(condition);
-        }
     }
 
     private static String preview(JsonObject data) {

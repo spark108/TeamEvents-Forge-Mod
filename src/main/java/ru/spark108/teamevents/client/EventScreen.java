@@ -54,6 +54,7 @@ abstract class EventScreen extends GuiScreen {
     private final List<GuiTextField> boxes = new ArrayList<>();
     private final List<TextArea> textAreas = new ArrayList<>();
     private final List<Caption> labels = new ArrayList<>();
+    private final List<Surface> surfaces = new ArrayList<>();
     private final List<Icon> icons = new ArrayList<>();
     private final Map<Integer, String> hints = new HashMap<>();
     private boolean started;
@@ -74,6 +75,18 @@ abstract class EventScreen extends GuiScreen {
             this.x = x;
             this.y = y;
             this.width = width;
+            this.color = color;
+        }
+    }
+
+    private static final class Surface {
+        final int left, top, right, bottom, color;
+
+        Surface(int left, int top, int right, int bottom, int color) {
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
             this.color = color;
         }
     }
@@ -164,6 +177,7 @@ abstract class EventScreen extends GuiScreen {
         boxes.clear();
         textAreas.clear();
         labels.clear();
+        surfaces.clear();
         icons.clear();
         hints.clear();
         scrollTrack = null;
@@ -293,6 +307,10 @@ abstract class EventScreen extends GuiScreen {
         if (maxWidth > 0 && withinBody(y, textHeight())) labels.add(new Caption(text, x, y, maxWidth, color));
     }
 
+    final void surface(int left, int top, int right, int bottom, int color) {
+        if (right > left && bottom > top) surfaces.add(new Surface(left, top, right, bottom, color));
+    }
+
     final GuiTextField input(String value, int x, int y, int fieldWidth, int limit) {
         GuiTextField box = new ThemedField(fontRendererObj, x, y, Math.max(20, fieldWidth), fieldHeight());
         box.setVisible(withinBody(y, fieldHeight()));
@@ -359,9 +377,17 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void icon(String registryId, int damage, int x, int y) {
-        if (registryId.isEmpty() || damage < 0 || !Item.itemRegistry.containsKey(registryId)) return;
+        icon(itemStack(registryId, damage), x, y);
+    }
+
+    final void icon(ItemStack stack, int x, int y) {
+        if (stack != null) icons.add(new Icon(stack, x, y));
+    }
+
+    static ItemStack itemStack(String registryId, int damage) {
+        if (registryId.isEmpty() || damage < 0 || !Item.itemRegistry.containsKey(registryId)) return null;
         Object item = Item.itemRegistry.getObject(registryId);
-        if (item instanceof Item) icons.add(new Icon(new ItemStack((Item) item, 1, damage), x, y));
+        return item instanceof Item ? new ItemStack((Item) item, 1, damage) : null;
     }
 
     final int leftContent() { return inset; }
@@ -382,7 +408,11 @@ abstract class EventScreen extends GuiScreen {
     final int iconSize() { return compact ? 20 : 24; }
 
     final void headingIcon(String registryId, int damage) {
-        icon(registryId, damage, rightContent() - iconSize() - 3, (frameTop + headerHeight - iconSize()) / 2);
+        headingIcon(itemStack(registryId, damage));
+    }
+
+    final void headingIcon(ItemStack stack) {
+        icon(stack, rightContent() - iconSize() - 3, (frameTop + headerHeight - iconSize()) / 2);
     }
 
     final void beginBody() {
@@ -443,6 +473,9 @@ abstract class EventScreen extends GuiScreen {
             GuiArtwork.rounded(rail, scrollTrack.top, rail + 4, scrollTrack.bottom, 2, CARD);
             GuiArtwork.rounded(rail, scrollTrack.thumbTop, rail + 4, scrollTrack.thumbBottom, 2,
                     scrollGrab >= 0 || onScrollTrack(mouseX, mouseY) ? ACCENT : MUTED);
+        }
+        for (Surface surface : surfaces) {
+            GuiArtwork.panel(surface.left, surface.top, surface.right, surface.bottom, surface.color);
         }
         for (Caption label : labels) {
             fontRendererObj.drawString(clipped(label.text, label.width), label.x, label.y, label.color);
