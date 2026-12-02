@@ -16,11 +16,18 @@ final class AdminTools extends EventScreen {
     private JsonObject reward = new JsonObject();
 
     AdminTools(EventNetwork network, Dashboard parent) {
-        super(network);
-        this.parent = parent;
+        this(network, parent, 0);
     }
 
-    @Override protected void start() {}
+    AdminTools(EventNetwork network, Dashboard parent, long selected) {
+        super(network);
+        this.parent = parent;
+        if (selected > 0) rewardId = Long.toString(selected);
+    }
+
+    @Override protected void start() {
+        if (!rewardId.isEmpty()) rewardAction(Route.ADMIN_REWARD_INSPECT);
+    }
     @Override protected String heading() { return tr("tools"); }
 
     @Override
@@ -37,7 +44,12 @@ final class AdminTools extends EventScreen {
         button(tr("reload"), x + third + 3, y, third, () -> run(Route.ADMIN_RELOAD));
         button(tr("sync"), x + (third + 3) * 2, y, third, () -> run(Route.ADMIN_SYNC));
         y += 23;
-        button(tr("wipe"), x, y, inner, () -> confirmed(Route.ADMIN_WIPE, new JsonObject(), tr("wipe_confirm"), this::showResult));
+        int half = (inner - 4) / 2;
+        button(tr("wipe"), x, y, half, () -> confirmed(Route.ADMIN_WIPE, new JsonObject(), tr("wipe_confirm"), this::showResult));
+        button(tr("pending_rewards"), x + half + 4, y, half, () -> {
+            parent.prepareAdmin(Route.ADMIN_REWARD_LIST, "");
+            open(parent);
+        });
         y += 25;
         caption(tr("reward_id"), x, y, inner, MUTED);
         input = input(rewardId, x, y + 11, inner, 19);
@@ -48,7 +60,9 @@ final class AdminTools extends EventScreen {
         if (reward.has("id")) {
             caption("#" + number(reward, "id", 0) + "  •  " + name(text(reward, "status", "")) + "  •  "
                     + name(text(reward, "type", "")) + " × " + number(reward, "amount", 0), x, y + 22, inner, INK);
-            caption(text(reward, "reason", ""), x, y + 33, inner, MUTED);
+            String reason = text(reward, "reason", "");
+            caption(reason.isEmpty() ? text(reward, "eventId", "") :
+                    translate("teamevents.result." + reason, reason.replace('_', ' ')), x, y + 33, inner, MUTED);
         }
         button(tr("back"), x, bottom - 36, inner, () -> {
             parent.invalidated();
@@ -94,4 +108,5 @@ final class AdminTools extends EventScreen {
         }
     }
 }
+
 

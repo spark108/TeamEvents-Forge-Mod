@@ -10,13 +10,14 @@ import java.util.UUID;
 
 /** Wire numbers remain stable when routes are added or moved. */
 public enum Route {
-    LIST(1, "list", false, "page:size:query:filter:category"),
+    LIST(1, "list", false, "page:size:query:filter:category:teamId"),
     INFO(2, "info", false, "id:teamId"),
     SUBMIT(3, "submit", true, "id:teamId"),
     TOP(4, "top", false, "id:period:metric:scope:page:size"),
     HISTORY(5, "history", false, "page:size"),
     REWARDS(6, "rewards", false, "page:size"),
     CLAIM(7, "reward.claim", true, "id"),
+    HISTORY_DETAILS(8, "history.details", false, "submissionId"),
     TEAM(10, "team.info", false, "teamId"),
     CREATE_TEAM(11, "team.create", true, "name"),
     INVITE(12, "team.invite", true, "player"),
@@ -36,7 +37,7 @@ public enum Route {
     ADMIN_STATE(34, "admin.state", true, "id:state:revision"),
     ADMIN_DELETE(35, "admin.delete", true, "id:confirm"),
     ADMIN_RESET(36, "admin.reset", true, "id:confirm"),
-    ADMIN_RESULTS(37, "admin.results", false, "id:page:size"),
+    ADMIN_RESULTS(37, "admin.results", false, "id:period:page:size"),
     ADMIN_INSPECT(38, "admin.inspect", false, "player:page:size"),
     ADMIN_DISQUALIFY(39, "admin.disqualify", true, "submissionId:confirm"),
     ADMIN_OPERATIONS(40, "admin.operations", false, "page:size"),
@@ -53,6 +54,7 @@ public enum Route {
     ADMIN_CERTIFICATE(51, "admin.certificate", true, "id"),
     ADMIN_RELOAD(52, "admin.reload", true, ""),
     ADMIN_SYNC(53, "admin.sync", true, ""),
+    ADMIN_REWARD_LIST(54, "admin.reward.list", false, "id:page:size"),
     UI_CLOSE(63, "ui.close", false, "");
 
     private static final Map<Integer, Route> BY_ID = new HashMap<>();
@@ -95,8 +97,7 @@ public enum Route {
             if (!value.isJsonPrimitive()) return false;
             JsonPrimitive primitive = value.getAsJsonPrimitive();
             if ("id".equals(name) && (this == CLAIM || this == ADMIN_REWARD_INSPECT
-                    || this == ADMIN_REWARD_RETRY || this == ADMIN_REWARD_CANCEL)
-                    || "submissionId".equals(name)) {
+                    || this == ADMIN_REWARD_RETRY || this == ADMIN_REWARD_CANCEL)) {
                 if (!number(primitive, 1, Long.MAX_VALUE)) return false;
                 continue;
             }
@@ -117,6 +118,7 @@ public enum Route {
                     break;
                 case "teamId":
                 case "operation":
+                case "submissionId":
                     if (!string(primitive, 36) || !uuid(primitive.getAsString())) return false;
                     break;
                 default:
@@ -155,5 +157,6 @@ public enum Route {
         }
     }
 }
+
 
 

@@ -81,8 +81,18 @@ public final class EventCommand extends CommandBase {
                 if (sender.canCommandSenderUseCommand(2, "ti")) message(sender, "teamevents.command.help.admin");
                 break;
             case "list": show(sender, Route.LIST, page(arguments, 1)); break;
-            case "info": show(sender, Route.INFO, with("id", required(arguments, 1))); break;
-            case "submit": show(sender, Route.SUBMIT, with("id", required(arguments, 1))); break;
+            case "info": {
+                JsonObject options = with("id", required(arguments, 1));
+                if (arguments.length > 2) options.addProperty("teamId", arguments[2]);
+                show(sender, Route.INFO, options);
+                break;
+            }
+            case "submit": {
+                JsonObject options = with("id", required(arguments, 1));
+                if (arguments.length > 2) options.addProperty("teamId", arguments[2]);
+                show(sender, Route.SUBMIT, options);
+                break;
+            }
             case "top": {
                 JsonObject options = page(arguments, 2);
                 if (arguments.length > 1 && !"-".equals(arguments[1])) options.addProperty("id", arguments[1]);
@@ -116,7 +126,7 @@ public final class EventCommand extends CommandBase {
             case "delete": confirmed(sender, Route.ADMIN_DELETE, with("id", required(arguments, 1)), hasConfirm(arguments, 2)); break;
             case "reset": confirmed(sender, Route.ADMIN_RESET, with("id", required(arguments, 1)), hasConfirm(arguments, 2)); break;
             case "wipe": confirmed(sender, Route.ADMIN_WIPE, new JsonObject(), hasConfirm(arguments, 1)); break;
-            case "disqualify": confirmed(sender, Route.ADMIN_DISQUALIFY, idNumber(arguments, 1, "submissionId"), hasConfirm(arguments, 2)); break;
+            case "disqualify": confirmed(sender, Route.ADMIN_DISQUALIFY, with("submissionId", required(arguments, 1)), hasConfirm(arguments, 2)); break;
             case "resolve": confirmed(sender, Route.ADMIN_RESOLVE, with("operation", required(arguments, 1)), hasConfirm(arguments, 2)); break;
             case "inspect": {
                 JsonObject options = page(arguments, 2);
@@ -162,6 +172,7 @@ public final class EventCommand extends CommandBase {
             case "recipient": {
                 JsonObject options = with("id", required(arguments, 2));
                 options.addProperty("player", required(arguments, 3));
+                if (arguments.length > 4) options.addProperty("teamId", arguments[4]);
                 show(sender, "select".equalsIgnoreCase(arguments[1]) ? Route.SELECT : Route.RECIPIENT, options);
                 break;
             }
@@ -171,6 +182,10 @@ public final class EventCommand extends CommandBase {
 
     private void reward(ICommandSender sender, String[] arguments) {
         String action = required(arguments, 1).toLowerCase(Locale.ROOT);
+        if ("list".equals(action)) {
+            show(sender, Route.ADMIN_REWARD_LIST, page(arguments, 2));
+            return;
+        }
         JsonObject options = idNumber(arguments, 2, "id");
         switch (action) {
             case "inspect": show(sender, Route.ADMIN_REWARD_INSPECT, options); break;
@@ -272,6 +287,10 @@ public final class EventCommand extends CommandBase {
                     line(sender, text(member, "name", text(member, "id", "")) + " • "
                             + valueLabel("enum", text(member, "role", "MEMBER")).getUnformattedText());
                 }
+                for (JsonElement entry : array(result, "choices")) {
+                    JsonObject choice = object(entry);
+                    message(sender, "teamevents.ui.team_choice", text(choice, "name", ""), text(choice, "id", ""));
+                }
                 for (JsonElement entry : array(result, "invites")) {
                     JsonObject invite = object(entry);
                     message(sender, "teamevents.command.invite", text(invite, "name", ""),
@@ -288,6 +307,7 @@ public final class EventCommand extends CommandBase {
             case ADMIN_INSPECT:
             case ADMIN_AUDIT:
             case ADMIN_OPERATIONS:
+            case ADMIN_REWARD_LIST:
                 listing(sender, route, result);
                 break;
             case ADMIN_REWARD_INSPECT: {
@@ -315,7 +335,7 @@ public final class EventCommand extends CommandBase {
         String title = text(row, "title", text(row, "name", id));
         String state = valueLabel("enum", text(row, "status", "")).getUnformattedText();
         if (route == Route.LIST) return title + " (" + id + ") • " + state;
-        if (route == Route.REWARDS) {
+        if (route == Route.REWARDS || route == Route.ADMIN_REWARD_LIST) {
             return "#" + id + " • " + text(row, "eventId", "") + " • " + number(row, "amount", 0) + " • " + state;
         }
         if (route == Route.ADMIN_AUDIT || route == Route.ADMIN_OPERATIONS) {
@@ -398,7 +418,7 @@ public final class EventCommand extends CommandBase {
         if (arguments.length == 1) return getListOfStringsMatchingLastWord(arguments, ACTIONS);
         String action = arguments[0].toLowerCase(Locale.ROOT);
         if ("team".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, TEAM_ACTIONS);
-        if ("reward".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, "inspect", "retry", "cancel");
+        if ("reward".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, "list", "inspect", "retry", "cancel");
         if ("rewards".equals(action) && arguments.length == 2) return getListOfStringsMatchingLastWord(arguments, "claim");
         if (isUsernameIndex(arguments, arguments.length - 1) && MinecraftServer.getServer() != null) {
             return getListOfStringsMatchingLastWord(arguments, MinecraftServer.getServer().getAllUsernames());
@@ -420,5 +440,6 @@ public final class EventCommand extends CommandBase {
                 || index == 3 && Arrays.asList("select", "recipient").contains(action);
     }
 }
+
 
 

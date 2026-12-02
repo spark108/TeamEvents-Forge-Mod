@@ -1,5 +1,6 @@
 package ru.spark108.teamevents.client;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.gui.GuiTextField;
@@ -95,6 +96,7 @@ final class Dashboard extends EventScreen {
             return text(challenge, "title", challengeId);
         }
         if (selectedResult != null) return text(selectedResult, "title", tr("result_detail"));
+        if (adminView == Route.ADMIN_REWARD_LIST) return tr("pending_rewards");
         if (adminView != null) return tr(adminView == Route.ADMIN_RESULTS ? "results"
                 : adminView == Route.ADMIN_AUDIT ? "audit" : adminView == Route.ADMIN_OPERATIONS ? "operations" : "inspect");
         return "TeamEvents  /  " + tr(tab.label);
@@ -180,6 +182,7 @@ final class Dashboard extends EventScreen {
             options.addProperty("query", search);
             options.addProperty("category", category);
             options.addProperty("filter", FILTERS[filter]);
+            if (!selectedTeam.isEmpty()) options.addProperty("teamId", selectedTeam);
         } else if (route == Route.TOP) {
             if (!rankingId.isEmpty()) options.addProperty("id", rankingId);
             if (!rankingPeriod.isEmpty()) options.addProperty("period", rankingPeriod);
@@ -209,8 +212,8 @@ final class Dashboard extends EventScreen {
         int fieldWidth = (inner - 12) / 2;
         caption(tr("search"), leftContent(), contentTop + 1, fieldWidth, MUTED);
         caption(tr("category"), leftContent() + fieldWidth + 10, contentTop + 1, fieldWidth, MUTED);
-        primary = input(search, leftContent(), contentTop + 12, fieldWidth, 120);
-        secondary = input(category, leftContent() + fieldWidth + 10, contentTop + 12, fieldWidth, 120);
+        primary = input(search, leftContent(), contentTop + 12, fieldWidth, 100);
+        secondary = input(category, leftContent() + fieldWidth + 10, contentTop + 12, fieldWidth, 48);
         int half = (inner - 4) / 2;
         button(tr("filter", label(FILTERS[filter])), leftContent(), contentTop + 29, half, () -> {
             remember();
@@ -293,15 +296,19 @@ final class Dashboard extends EventScreen {
         }
         icon(conditionIcon, 0, right - 29, top + 5);
         displayLines(lines, contentTop + 6, contentEnd + 4);
-        int half = (inner - 4) / 2;
-        button(tr("back"), leftContent(), bottom - 36, half, () -> {
+        boolean choose = array(detail, "choices").size() > 1;
+        int cell = choose ? (inner - 8) / 3 : (inner - 4) / 2;
+        button(tr("back"), leftContent(), bottom - 36, cell, () -> {
             detail = null;
             challengeId = "";
             offset = 0;
             rebuild();
         });
-        accent(button(tr("submit"), leftContent() + half + 4, bottom - 36, half,
-                flag(detail, "eligible", false) ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
+        if (choose) button(tr("choose_team"), leftContent() + cell + 4, bottom - 36, cell,
+                () -> chooseTeam(array(detail, "choices")));
+        boolean ready = flag(detail, "eligible", false) && (!choose || !selectedTeam.isEmpty());
+        accent(button(tr("submit"), right - 10 - cell, bottom - 36, cell,
+                ready ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
     }
 
     private void submitChallenge() {
@@ -332,6 +339,12 @@ final class Dashboard extends EventScreen {
             JsonObject invitation = object(entry);
             lines.add(tr("invite", text(invitation, "name", ""), text(invitation, "teamId", text(invitation, "id", ""))));
         }
+        if (array(data, "history").size() > 0) lines.add(tr("team_history"));
+        for (JsonElement entry : array(data, "history")) {
+            JsonObject change = object(entry);
+            lines.add(join(date(number(change, "at", 0)), name(text(change, "action", "")),
+                    text(change, "details", ""), text(change, "playerId", "")));
+        }
         for (JsonElement entry : array(data, "choices")) {
             JsonObject choice = object(entry);
             lines.add(tr("team_choice", text(choice, "name", ""), text(choice, "id", "")));
@@ -348,7 +361,7 @@ final class Dashboard extends EventScreen {
                 () -> singleField(Route.RENAME, "rename", "team_name_input", "name"));
         teamButton("invite_action", 2, cell, toolY, standalone,
                 () -> singleField(Route.INVITE, "invite_action", "player", "player"));
-        teamButton("choose_team", 3, cell, toolY, array(data, "choices").size() > 0, this::chooseTeam);
+        teamButton("choose_team", 3, cell, toolY, array(data, "choices").size() > 0, () -> chooseTeam(array(data, "choices")));
         teamButton("accept", 0, cell, toolY + 20, array(data, "invites").size() > 0,
                 () -> chooseInvite(Route.ACCEPT));
         teamButton("decline", 1, cell, toolY + 20, array(data, "invites").size() > 0,
@@ -364,16 +377,15 @@ final class Dashboard extends EventScreen {
         teamButton("leave", 2, cell, toolY + 40, standalone,
                 () -> ask(tr("leave_confirm"), () -> mutate(Route.LEAVE, new JsonObject())));
         teamButton("disband", 3, cell, toolY + 40, standalone,
-                () -> ask(tr("disband_confirm"), () -> confirmed(Route.DISBAND, new JsonObject(),
-                        tr("disband_confirm"), this::finishMutation)));
+                () -> confirmed(Route.DISBAND, new JsonObject(), tr("disband_confirm"), this::finishMutation));
     }
 
     private void teamButton(String label, int col, int width, int y, boolean enabled, Runnable action) {
         button(tr(label), leftContent() + col * (width + 2), y, width, enabled ? action : null);
     }
 
-    private void chooseTeam() {
-        open(new ChoiceScreen(network, this, tr("choose_team"), array(data, "choices"), choice -> {
+    private void chooseTeam(JsonArray choices) {
+        open(new ChoiceScreen(network, this, tr("choose_team"), choices, choice -> {
             selectedTeam = text(choice, "id", "");
             refreshPending = true;
         }));
@@ -394,18 +406,29 @@ final class Dashboard extends EventScreen {
         caption(tr("ranking_period"), leftContent() + half + 8, contentTop, half, MUTED);
         primary = input(rankingId, leftContent(), contentTop + 11, half, 48);
         secondary = input(rankingPeriod, leftContent() + half + 8, contentTop + 11, half, 80);
-        int third = (inner - 6) / 3;
-        button(name(rankingScope), leftContent(), contentTop + 28, third, () -> {
+        int cell = (inner - 9) / 4;
+        button(name(rankingScope), leftContent(), contentTop + 28, cell, () -> {
             rankingScope = "PLAYER".equals(rankingScope) ? "TEAM" : "PLAYER";
             applyFields();
         });
-        button(name(rankingMetric), leftContent() + third + 3, contentTop + 28, third, () -> {
+        button(name(rankingMetric), leftContent() + cell + 3, contentTop + 28, cell, () -> {
             rankingMetric = "COUNT".equals(rankingMetric) ? "POINTS" : "COUNT";
             applyFields();
         });
-        button(tr("apply"), leftContent() + (third + 3) * 2, contentTop + 28, third, this::applyFields);
+        button(tr("select_period"), leftContent() + (cell + 3) * 2, contentTop + 28, cell,
+                array(data, "periods").size() > 0 ? this::choosePeriod : null);
+        button(tr("apply"), leftContent() + (cell + 3) * 3, contentTop + 28, cell, this::applyFields);
         resultRows(contentTop + 50);
         pagination();
+    }
+
+    private void choosePeriod() {
+        open(new ChoiceScreen(network, this, tr("select_period"), array(data, "periods"), choice -> {
+            rankingPeriod = text(choice, "id", "");
+            page = 0;
+            rebuild();
+            refreshPending = true;
+        }));
     }
 
     private void historyLayout() {
@@ -421,14 +444,27 @@ final class Dashboard extends EventScreen {
             String title = tr("ranking_row", number(row, "place", 0), text(row, "title", text(row, "name", text(row, "id", ""))));
             String subtitle = join(text(row, "submitter", ""), text(team, "name", ""), date(number(row, "at", 0)),
                     text(row, "count", ""), tr("points", number(row, "points", 0)));
-            row(title, subtitle, "", y, () -> {
-                selectedResult = row;
-                offset = 0;
-                rebuild();
-            });
+            row(title, subtitle, "", y, () -> readResult(row));
             y += 22;
         }
         emptyIfNeeded(y);
+    }
+
+    private void readResult(JsonObject row) {
+        String id = text(row, "submissionId", "");
+        if (id.isEmpty()) {
+            selectedResult = row;
+            offset = 0;
+            rebuild();
+            return;
+        }
+        request(Route.HISTORY_DETAILS, with("submissionId", id), response -> {
+            if (!EventNetwork.success(response)) return;
+            selectedResult = object(response, "result");
+            if (selectedResult.entrySet().isEmpty()) selectedResult = row;
+            offset = 0;
+            rebuild();
+        });
     }
 
     private void resultLayout() {
@@ -457,10 +493,11 @@ final class Dashboard extends EventScreen {
             offset = 0;
             rebuild();
         });
-        long id = number(row, "submissionId", 0);
-        if (adminView == Route.ADMIN_RESULTS && id > 0 && !flag(row, "disqualified", false)) {
+        String id = text(row, "submissionId", "");
+        if ((adminView == Route.ADMIN_RESULTS || adminView == Route.ADMIN_INSPECT)
+                && !id.isEmpty() && !flag(row, "disqualified", false)) {
             button(tr("disqualify"), leftContent() + half + 4, bottom - 36, half,
-                    () -> confirmed(Route.ADMIN_DISQUALIFY, withNumber("submissionId", id),
+                    () -> confirmed(Route.ADMIN_DISQUALIFY, with("submissionId", id),
                             tr("disqualify_confirm"), this::finishMutation));
         }
     }
@@ -530,16 +567,32 @@ final class Dashboard extends EventScreen {
         int y = contentTop + 25;
         button(tr("back"), leftContent(), contentTop + 3, Math.min(95, inner / 2), () -> selectTab(Tab.ADMIN));
         if (adminView == Route.ADMIN_RESULTS || adminView == Route.ADMIN_INSPECT) {
+            if (adminView == Route.ADMIN_INSPECT && array(data, "locks").size() > 0) {
+                button(tr("inspect_locks"), right - 10 - inner / 2, contentTop + 3, inner / 2,
+                        () -> showLocks());
+            }
             resultRows(y);
+        } else if (adminView == Route.ADMIN_REWARD_LIST) {
+            for (JsonElement entry : array(data, "items")) {
+                if (y + 18 > contentEnd + 7) break;
+                JsonObject reward = object(entry);
+                long id = number(reward, "id", 0);
+                String subtitle = join(name(text(reward, "status", "")), text(reward, "eventId", ""),
+                        text(reward, "playerName", ""));
+                row("#" + id + "  " + rewardLabel(reward), subtitle, text(reward, "item", ""), y,
+                        () -> open(new AdminTools(network, this, id)));
+                y += 22;
+            }
+            emptyIfNeeded(y);
         } else {
             for (JsonElement entry : array(data, "items")) {
                 if (y + 18 > contentEnd + 7) break;
                 JsonObject row = object(entry);
                 String id = text(row, "operation", text(row, "id", ""));
-                String subtitle = join(name(text(row, "status", text(row, "state", ""))), text(row, "eventId", ""),
+                String subtitle = join(name(text(row, "status", text(row, "state", ""))), text(row, "eventId", text(row, "target", "")), text(row, "actor", ""),
                         date(number(row, "at", number(row, "createdAt", 0))));
                 String title = text(row, "action", id);
-                row(title, subtitle, "", y, adminView == Route.ADMIN_OPERATIONS && id.length() == 36
+                row(title, subtitle, "", y, adminView == Route.ADMIN_OPERATIONS && id.length() == 36 && "REVIEW_REQUIRED".equals(text(row, "status", ""))
                         ? () -> confirmed(Route.ADMIN_RESOLVE, with("operation", id), tr("resolve_confirm"), this::finishMutation)
                         : null);
                 y += 22;
@@ -547,6 +600,17 @@ final class Dashboard extends EventScreen {
             emptyIfNeeded(y);
         }
         pagination();
+    }
+
+    private void showLocks() {
+        JsonArray locks = new JsonArray();
+        for (JsonElement entry : array(data, "locks")) {
+            JsonObject lock = object(entry);
+            JsonObject label = with("name", join(text(lock, "id", ""), text(lock, "period", ""),
+                    text(lock, "submissionId", "")));
+            locks.add(label);
+        }
+        open(new ChoiceScreen(network, this, tr("inspect_locks"), locks, choice -> {}));
     }
 
     private void singleField(Route route, String title, String label, String key) {
@@ -674,8 +738,10 @@ final class Dashboard extends EventScreen {
     }
 
     private static String rewardLabel(JsonObject reward) {
-        return number(reward, "amount", 0) + " " + text(reward, "currency",
-                text(reward, "item", name(text(reward, "type", ""))));
+        String type = text(reward, "type", "");
+        String label = "CURRENCY".equals(type) ? text(reward, "currency", name(type))
+                : "ITEM".equals(type) ? text(reward, "item", name(type)) : name(type);
+        return number(reward, "amount", 0) + " " + label;
     }
 
     private static String label(String filter) {
@@ -705,5 +771,7 @@ final class Dashboard extends EventScreen {
         return result;
     }
 }
+
+
 
 
