@@ -121,7 +121,7 @@ final class Sql implements AutoCloseable {
                 + "starts_at BIGINT NOT NULL, ends_at BIGINT NOT NULL, occupied BIGINT NOT NULL, PRIMARY KEY(challenge_id, period_key))");
         ddl("CREATE TABLE IF NOT EXISTS submissions (id VARCHAR(36) PRIMARY KEY, challenge_id VARCHAR(48) NOT NULL, "
                 + "period_key VARCHAR(48) NOT NULL, place BIGINT NOT NULL, player_uuid VARCHAR(36) NOT NULL, "
-                + "team_id VARCHAR(36) NOT NULL, completed_at BIGINT NOT NULL, points BIGINT NOT NULL, "
+                + "team_id VARCHAR(36) NOT NULL, participation VARCHAR(12) NOT NULL, completed_at BIGINT NOT NULL, points BIGINT NOT NULL, "
                 + "disqualified INTEGER NOT NULL, snapshot " + longText() + " NOT NULL, "
                 + "UNIQUE(challenge_id, period_key, place))");
         ddl("CREATE TABLE IF NOT EXISTS submission_members (submission_id VARCHAR(36) NOT NULL, "
@@ -154,6 +154,9 @@ final class Sql implements AutoCloseable {
         index("ix_member_history", "team_member_history", "team_id, changed_at");
         index("ix_invites_player", "team_invites", "player_uuid, expires_at");
         index("ix_challenge_pages", "challenges", "deleted, visible, priority, id");
+        index("ix_submissions_team", "submissions", "team_id, completed_at");
+        index("ix_team_lock_team", "team_locks", "team_id, challenge_id");
+        index("ix_participant_lock_player", "participant_locks", "player_uuid, challenge_id");
         index("ix_submissions_date", "submissions", "completed_at, id");
         index("ix_submission_participants", "submission_members", "player_uuid, submission_id");
         index("ix_reward_player", "reward_queue", "player_uuid, state, id");
@@ -303,3 +306,4 @@ final class Sql implements AutoCloseable {
         T read(ResultSet row) throws SQLException;
     }
 }
+
