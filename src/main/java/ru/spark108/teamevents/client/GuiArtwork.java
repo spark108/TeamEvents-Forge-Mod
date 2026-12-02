@@ -1,5 +1,6 @@
 package ru.spark108.teamevents.client;
 
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -11,12 +12,12 @@ import java.lang.reflect.Method;
 
 /** Shared client styling for challenge, team and administration screens. */
 public final class GuiArtwork {
-    public static final int SURFACE = 0xF1141826;
-    public static final int CARD = 0xFF202638;
-    public static final int CARD_HOVER = 0xFF2C354C;
-    public static final int ACCENT = 0xFFFFDB65;
+    public static final int SURFACE = 0xE80F131D;
+    public static final int CARD = 0xFF1E222D;
+    public static final int CARD_HOVER = 0xFF2A3040;
+    public static final int ACCENT = 0xFFFFE45C;
     public static final int TEXT = 0xFFF4F6FA;
-    public static final int MUTED = 0xFFA8B2C7;
+    public static final int MUTED = 0xFF969EB2;
 
     private static final Logger LOG = LogManager.getLogger("TeamEvents");
     private static final String RECTANGLE =
@@ -25,6 +26,10 @@ public final class GuiArtwork {
     private static boolean checked;
 
     private GuiArtwork() {}
+
+    public static FontRenderer font(FontRenderer vanilla) {
+        return ElementaTypography.select(vanilla);
+    }
 
     public static void panel(int left, int top, int right, int bottom, int argb) {
         rounded(left, top, right, bottom, 5, argb);
@@ -56,7 +61,10 @@ public final class GuiArtwork {
         try {
             Class<?> type = Class.forName(RECTANGLE, true, GuiArtwork.class.getClassLoader());
             Object companion = type.getField("Companion").get(null);
-            Method method = companion.getClass().getMethod("drawRoundedRectangle",
+            Class<?> companionType = companion.getClass();
+            // GuiScreen does not go through Elementa's WindowScreen shader initialization.
+            companionType.getMethod("initShaders").invoke(companion);
+            Method method = companionType.getMethod("drawRoundedRectangle",
                     float.class, float.class, float.class, float.class, float.class, Color.class);
             MethodHandle draw = MethodHandles.publicLookup().unreflect(method).bindTo(companion);
             LOG.info("TeamEvents GUI renderer: LemonElementa");
