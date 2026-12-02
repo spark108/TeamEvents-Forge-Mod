@@ -11,6 +11,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.ChatComponentTranslation;
 import net.minecraft.util.EnumChatFormatting;
 import ru.spark108.teamevents.api.Ports;
+import ru.spark108.teamevents.core.MinecraftColors;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
 
@@ -280,7 +281,7 @@ public final class EventCommand extends CommandBase {
                 JsonObject challenge = object(result, "challenge");
                 line(sender, text(challenge, "title", text(challenge, "id", "")));
                 String description = text(challenge, "description", "");
-                if (!description.isEmpty()) line(sender, description);
+                if (!description.isEmpty()) line(sender, MinecraftColors.normalize(description));
                 String rules = text(challenge, "rules", "");
                 if (!rules.isEmpty()) line(sender, rules);
                 message(sender, "teamevents.command.availability", valueLabel("enum", text(result, "status", "")),

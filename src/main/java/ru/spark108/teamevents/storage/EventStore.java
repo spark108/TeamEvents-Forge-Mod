@@ -60,6 +60,7 @@ public final class EventStore implements Store {
         switch (action) {
             case "list":
             case "info":
+            case "challenge.standings":
             case "top":
             case "history":
             case "history.details":
@@ -98,6 +99,8 @@ public final class EventStore implements Store {
                         submissions, false);
             case "info":
                 return submissions.info(actor, input, external);
+            case "challenge.standings":
+                return ranking.standings(actor, input);
             case "top":
                 return ranking.top(actor, input);
             case "history":

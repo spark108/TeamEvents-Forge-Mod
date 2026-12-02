@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.gui.GuiTextField;
+import ru.spark108.teamevents.item.ChallengeCertificate;
 import ru.spark108.teamevents.network.EventNetwork;
 import ru.spark108.teamevents.network.Route;
 
@@ -140,7 +141,7 @@ final class ChallengeEditor extends EventScreen {
             parent.invalidated();
             open(parent);
         });
-        accent(button(tr("save"), leftContent() + half + 4, footerY(), half, draft == null ? null : this::save));
+        filledAccent(button(tr("save"), leftContent() + half + 4, footerY(), half, draft == null ? null : this::save));
     }
 
     @Override protected int navigationRows() { return width < 540 ? 2 : 1; }
@@ -171,7 +172,6 @@ final class ChallengeEditor extends EventScreen {
     private void descriptions() {
         row("description", Format.MULTILINE, null, null);
         row("rules", Format.MULTILINE, null, null);
-        caption(tr("multiline_hint"), leftContent(), controlY + 3, inner, MUTED);
     }
 
     private void schedule() {
@@ -224,25 +224,23 @@ final class ChallengeEditor extends EventScreen {
     }
 
     private void editCondition() {
-        row("item", Format.TEXT, "count", Format.INTEGER);
+        itemRow("count");
         row("metadata", Format.INTEGER, "damage", Format.INTEGER);
         row("nbt", Format.MULTILINE, null, null);
-        toggle("consume", 0, 4);
-        toggle("exactNbt", 1, 4);
-        toggle("uniqueCertificate", 2, 4);
-        operation(tr("capture"), 3, 4, this::capture);
+        toggle("consume", 0, 3);
+        toggle("exactNbt", 1, 3);
+        toggle("uniqueCertificate", 2, 3);
         headingIcon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)));
     }
 
     private void editReward() {
         String type = text(target, "type", "ITEM");
-        select("type", 0, "ITEM".equals(type) ? 2 : 1, "ITEM", "COMMAND", "CURRENCY", "POINTS", "EXPERIENCE");
-        if ("ITEM".equals(type)) operation(tr("capture"), 1, 2, this::capture);
+        select("type", 0, 1, "ITEM", "COMMAND", "CURRENCY", "POINTS", "EXPERIENCE");
         controlY += buttonStep();
         row("first", Format.INTEGER, "last", Format.INTEGER);
         switch (type) {
             case "ITEM":
-                row("amount", Format.INTEGER, "item", Format.TEXT);
+                itemRow("amount");
                 row("metadata", Format.INTEGER, null, null);
                 row("nbt", Format.MULTILINE, null, null);
                 headingIcon(text(target, "item", ""), (int) Math.max(0, number(target, "metadata", 0)));
@@ -332,6 +330,20 @@ final class ChallengeEditor extends EventScreen {
         controlY += fieldOffset() + height + gap();
     }
 
+    private void itemRow(String quantity) {
+        String label = tr("capture");
+        int available = inner - 2 * gap();
+        int captureWidth = Math.min(available / 3, fontRendererObj.getStringWidth(label) + 16);
+        int quantityWidth = Math.min(110, available / 4);
+        int itemWidth = available - captureWidth - quantityWidth;
+        int x = leftContent();
+        field("item", Format.TEXT, x, itemWidth);
+        button(label, x + itemWidth + gap(), controlY + fieldOffset() + (fieldHeight() - buttonHeight()) / 2,
+                captureWidth, this::capture);
+        field(quantity, Format.INTEGER, rightContent() - quantityWidth, quantityWidth);
+        controlY += fieldOffset() + fieldHeight() + gap();
+    }
+
     private void field(String key, Format format, int x, int width) {
         String label = fieldLabel(key);
         caption(label, x, controlY, width, MUTED);
@@ -363,7 +375,12 @@ final class ChallengeEditor extends EventScreen {
         boolean current = flag(target, key, false);
         operation(fieldLabel(key) + ": " + tr(current ? "yes" : "no"), col, columns, () -> {
             if (!writeFields()) return;
-            target.addProperty(key, !current);
+            if ("uniqueCertificate".equals(key) && !supportsUniqueCertificate(target)) {
+                result("invalid_uniqueCertificate", false);
+            } else {
+                target.addProperty(key, !flag(target, key, false));
+                if (section == Section.CONDITIONS) clearUnsupportedSerial(target);
+            }
             rebuild();
         });
     }
@@ -420,7 +437,10 @@ final class ChallengeEditor extends EventScreen {
             itemTarget.addProperty("item", text(snapshot, "item", ""));
             itemTarget.addProperty("metadata", number(snapshot, "metadata", 0));
             itemTarget.addProperty("nbt", text(snapshot, "nbt", ""));
-            if (section == Section.CONDITIONS) itemTarget.addProperty("damage", number(snapshot, "damage", -1));
+            if (section == Section.CONDITIONS) {
+                itemTarget.addProperty("damage", number(snapshot, "damage", -1));
+                clearUnsupportedSerial(itemTarget);
+            }
             rebuild();
         });
     }
@@ -505,8 +525,19 @@ final class ChallengeEditor extends EventScreen {
             }
         }
         for (Map.Entry<String, JsonElement> update : updates.entrySet()) target.add(update.getKey(), update.getValue());
+        if (section == Section.CONDITIONS && updates.has("item")) clearUnsupportedSerial(target);
         uncommitted.clear();
         return true;
+    }
+
+    private static boolean supportsUniqueCertificate(JsonObject item) {
+        return ChallengeCertificate.REGISTRY_ID.equals(text(item, "item", "")) && flag(item, "consume", true);
+    }
+
+    private static void clearUnsupportedSerial(JsonObject item) {
+        if (flag(item, "uniqueCertificate", false) && !supportsUniqueCertificate(item)) {
+            item.addProperty("uniqueCertificate", false);
+        }
     }
 
     private static long dateValue(String input) {

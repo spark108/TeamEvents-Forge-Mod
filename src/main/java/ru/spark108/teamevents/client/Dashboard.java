@@ -31,7 +31,7 @@ import static ru.spark108.teamevents.network.ViewData.with;
 
 final class Dashboard extends EventScreen {
     private enum Tab {
-        LIST("challenges", Route.LIST), TEAM("my_team", Route.TEAM), TOP("ranking", Route.TOP),
+        LIST("challenges", Route.LIST), TEAM("my_team", Route.TEAM),
         HISTORY("history", Route.HISTORY), REWARDS("rewards", Route.REWARDS), ADMIN("manage", Route.ADMIN_LIST);
 
         final String label;
@@ -49,13 +49,13 @@ final class Dashboard extends EventScreen {
     private final boolean admin;
     private JsonObject data = new JsonObject();
     private JsonObject detail;
+    private JsonObject standings;
     private JsonObject selectedResult;
     private Route adminView;
     private String adminFocus = "";
     private String challengeId = "";
     private String selectedTeam = "";
-    private String search = "", category = "", rankingId = "", rankingPeriod = "";
-    private String rankingScope = "PLAYER", rankingMetric = "COUNT";
+    private String search = "", category = "";
     private int page, filter, offset, lastRequestedSize;
     private long receiptPlace, refreshAfter;
     private GuiTextField primary, secondary;
@@ -64,6 +64,7 @@ final class Dashboard extends EventScreen {
     private boolean teamHistory;
     private final PlayerRoster teamRoster = new PlayerRoster();
     private final ChallengeDetails challengeDetails = new ChallengeDetails(this);
+    private int standingsRequestedSize;
     private int rankCheck;
 
     private static final class Form {
@@ -100,6 +101,9 @@ final class Dashboard extends EventScreen {
             refreshPending = false;
             refresh();
         }
+        if (detail != null && !busy() && !confirming() && standingsRequestedSize != challengeDetails.standingsSize(detail)) {
+            loadStandings(standingsOffset());
+        }
         if (tab == Tab.TEAM && !teamHistory && form == null && !confirming()
                 && ++rankCheck % 20 == 0 && teamRoster.ranksChanged()) rebuild();
     }
@@ -130,9 +134,6 @@ final class Dashboard extends EventScreen {
         } else if (tab == Tab.LIST) {
             search = primary.getText();
             category = secondary.getText();
-        } else if (tab == Tab.TOP) {
-            rankingId = primary.getText().trim();
-            rankingPeriod = secondary.getText().trim();
         }
     }
 
@@ -150,7 +151,6 @@ final class Dashboard extends EventScreen {
         switch (tab) {
             case LIST: listLayout(); break;
             case TEAM: teamLayout(); break;
-            case TOP: rankingLayout(); break;
             case HISTORY: historyLayout(); break;
             case REWARDS: rewardsLayout(); break;
             case ADMIN: adminLayout(); break;
@@ -186,6 +186,7 @@ final class Dashboard extends EventScreen {
         tab = target;
         form = null;
         detail = null;
+        standings = null;
         selectedResult = null;
         adminView = null;
         adminFocus = "";
@@ -217,11 +218,6 @@ final class Dashboard extends EventScreen {
             options.addProperty("category", category);
             options.addProperty("filter", FILTERS[filter]);
             if (!selectedTeam.isEmpty()) options.addProperty("teamId", selectedTeam);
-        } else if (route == Route.TOP) {
-            if (!rankingId.isEmpty()) options.addProperty("id", rankingId);
-            if (!rankingPeriod.isEmpty()) options.addProperty("period", rankingPeriod);
-            options.addProperty("scope", rankingScope);
-            options.addProperty("metric", rankingMetric);
         } else if (route == Route.ADMIN_RESULTS) {
             options.addProperty("id", adminFocus);
         } else if (route == Route.ADMIN_INSPECT) {
@@ -253,7 +249,7 @@ final class Dashboard extends EventScreen {
     }
 
     private int rowStart() {
-        if (tab == Tab.TOP || tab == Tab.LIST) return filterY() + buttonStep();
+        if (tab == Tab.LIST) return filterY() + buttonStep();
         if (tab == Tab.ADMIN) return contentTop + (adminView == null ? 2 : 1) * buttonStep();
         return contentTop;
     }
@@ -317,33 +313,67 @@ final class Dashboard extends EventScreen {
         options.addProperty("id", id);
         request(Route.INFO, options, response -> {
             if (!EventNetwork.success(response)) return;
-            if (!id.equals(challengeId) || detail == null) {
+            boolean newChallenge = detail == null || !id.equals(challengeId);
+            if (newChallenge || !text(response, "periodId", "").equals(text(detail, "periodId", ""))) {
                 challengeDetails.reset();
+                standings = null;
                 receiptPlace = 0;
             }
             challengeId = id;
             detail = response;
+            refreshAfter = 0;
             trackPeriodEnd(response);
             rebuild();
+            loadStandings(standingsOffset());
         });
+    }
+
+    private long standingsOffset() {
+        return standings == null ? 0 : number(standings, "offset", 0);
+    }
+
+    private void loadStandings(long offset) {
+        JsonObject options = with("id", challengeId);
+        standingsRequestedSize = challengeDetails.standingsSize(detail);
+        options.addProperty("size", standingsRequestedSize);
+        options.addProperty("offset", offset);
+        request(Route.CHALLENGE_STANDINGS, options, response -> {
+            if (EventNetwork.success(response)
+                    && !text(detail, "periodId", "").equals(text(response, "periodId", ""))) {
+                standings = null;
+                refreshPending = true;
+                return;
+            }
+            standings = response;
+            rebuild();
+        });
+    }
+
+    private void changeStandingsPage(int direction) {
+        if (standings == null || busy()) return;
+        long offset = standingsOffset();
+        if (direction < 0 && offset == 0 || direction > 0 && !flag(standings, "more", false)) return;
+        loadStandings(Math.max(0, offset + direction * number(standings, "size", standingsRequestedSize)));
     }
 
     private void challengeLayout() {
         boolean choose = array(detail, "choices").size() > 1;
         boolean needsTeam = choose && selectedTeam.isEmpty();
-        challengeDetails.layout(detail, receiptPlace, teamDisplayName(object(detail, "team"), "—"),
-                timeRemaining(number(detail, "endsAt", 0)), needsTeam);
+        challengeDetails.layout(detail, standings, receiptPlace, teamDisplayName(object(detail, "team"), "—"),
+                needsTeam, this::changeStandingsPage);
         int cell = choose ? (inner - 8) / 3 : (inner - 4) / 2;
         button(tr("back"), leftContent(), footerY(), cell, () -> {
             detail = null;
+            standings = null;
             challengeId = "";
             challengeDetails.reset();
             rebuild();
+            refreshPending = true;
         });
         if (choose) button(tr("choose_team"), leftContent() + cell + 4, footerY(), cell,
                 () -> chooseTeam(array(detail, "choices")));
         boolean ready = flag(detail, "eligible", false) && !needsTeam;
-        accent(button(tr("submit"), rightContent() - cell, footerY(), cell,
+        filledAccent(button(tr("submit"), rightContent() - cell, footerY(), cell,
                 ready ? () -> ask(tr("submit_confirm"), this::submitChallenge) : null));
     }
 
@@ -355,6 +385,7 @@ final class Dashboard extends EventScreen {
                 receiptPlace = number(response, "place", 0);
                 detail.addProperty("eligible", false);
                 detail.addProperty("reason", "participant_locked");
+                refreshPending = true;
                 rebuild();
                 result("submitted", true);
             }
@@ -532,37 +563,6 @@ final class Dashboard extends EventScreen {
 
     private JsonObject teamOptions() {
         return selectedTeam.isEmpty() ? new JsonObject() : with("teamId", selectedTeam);
-    }
-
-    private void rankingLayout() {
-        int half = (inner - 8) / 2;
-        caption(tr("challenge_id"), leftContent(), contentTop, half, MUTED);
-        caption(tr("ranking_period"), leftContent() + half + 8, contentTop, half, MUTED);
-        primary = input(rankingId, leftContent(), contentTop + fieldOffset(), half, 48);
-        secondary = input(rankingPeriod, leftContent() + half + 8, contentTop + fieldOffset(), half, 80);
-        int cell = (inner - 9) / 4;
-        button(name(rankingScope), leftContent(), filterY(), cell, () -> {
-            rankingScope = "PLAYER".equals(rankingScope) ? "TEAM" : "PLAYER";
-            applyFields();
-        });
-        button(name(rankingMetric), leftContent() + cell + 3, filterY(), cell, () -> {
-            rankingMetric = "COUNT".equals(rankingMetric) ? "POINTS" : "COUNT";
-            applyFields();
-        });
-        button(tr("select_period"), leftContent() + (cell + 3) * 2, filterY(), cell,
-                array(data, "periods").size() > 0 ? this::choosePeriod : null);
-        button(tr("apply"), leftContent() + (cell + 3) * 3, filterY(), cell, this::applyFields);
-        resultRows(rowStart());
-        pagination();
-    }
-
-    private void choosePeriod() {
-        open(new ChoiceScreen(network, this, tr("select_period"), array(data, "periods"), choice -> {
-            rankingPeriod = text(choice, "id", "");
-            page = 0;
-            rebuild();
-            refreshPending = true;
-        }));
     }
 
     private void historyLayout() {
@@ -820,9 +820,10 @@ final class Dashboard extends EventScreen {
     }
 
     @Override
-    protected void scroll(int lines) {
+    protected void scroll(int lines, int x, int y) {
         if (detail != null) {
-            challengeDetails.scroll(lines);
+            if (challengeDetails.isOverStandings(x, y)) changeStandingsPage(lines);
+            else challengeDetails.scroll(lines);
         } else if (tab == Tab.TEAM && !teamHistory && form == null) {
             teamRoster.scroll(this, lines);
         } else if (selectedResult != null || tab == Tab.TEAM && form == null) {
@@ -874,7 +875,7 @@ final class Dashboard extends EventScreen {
         return String.join("  •  ", nonEmpty);
     }
 
-    private static String teamDisplayName(JsonObject team, String fallback) {
+    static String teamDisplayName(JsonObject team, String fallback) {
         String leader = teamLeaderName(team);
         if (!leader.isEmpty() && !"SOLO".equals(text(team, "source", ""))) return tr("team_display_name", leader);
         return text(team, "name", fallback);

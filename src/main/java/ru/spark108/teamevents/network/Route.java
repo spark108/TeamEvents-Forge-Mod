@@ -18,6 +18,7 @@ public enum Route {
     REWARDS(6, "rewards", false, "page:size"),
     CLAIM(7, "reward.claim", true, "id"),
     HISTORY_DETAILS(8, "history.details", false, "submissionId"),
+    CHALLENGE_STANDINGS(9, "challenge.standings", false, "id:offset:size"),
     TEAM(10, "team.info", false, "teamId"),
     CREATE_TEAM(11, "team.create", true, "name"),
     INVITE(12, "team.invite", true, "player:onlineOnly"),
@@ -111,6 +112,9 @@ public enum Route {
                     break;
                 case "page":
                     if (!number(primitive, 0, 100000)) return false;
+                    break;
+                case "offset":
+                    if (!number(primitive, 0, Long.MAX_VALUE - 50)) return false;
                     break;
                 case "size":
                     if (!number(primitive, 1, 1000)) return false;

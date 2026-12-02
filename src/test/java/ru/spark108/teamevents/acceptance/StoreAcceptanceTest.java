@@ -61,6 +61,15 @@ public final class StoreAcceptanceTest {
             morzh = new JsonParser().parse(reader).getAsJsonObject();
         }
         success(save(admin, morzh, -1));
+        JsonObject firstPage = id("morzh");
+        firstPage.addProperty("size", 3);
+        JsonObject empty = success(call(alice, "challenge.standings", firstPage));
+        assertTrue(empty.get("ranked").getAsBoolean());
+        assertTrue(empty.get("more").getAsBoolean());
+        JsonArray emptySlots = empty.getAsJsonArray("items");
+        assertEquals(3, emptySlots.size());
+        assertEquals(1, emptySlots.get(0).getAsJsonObject().get("place").getAsInt());
+        assertTrue(emptySlots.get(0).getAsJsonObject().get("vacant").getAsBoolean());
         long fund = 0;
         for (int place = 1; place <= 10; place++) {
             Actor player = actor("Walrus" + place, false);
@@ -81,8 +90,27 @@ public final class StoreAcceptanceTest {
             success(store.finishReward(payout.get("id").getAsLong(), "DELIVERED", ""));
         }
         assertEquals(3800L, fund);
+        firstPage.addProperty("offset", 9);
+        JsonObject last = success(call(alice, "challenge.standings", firstPage));
+        assertFalse(last.get("more").getAsBoolean());
+        JsonObject tenth = last.getAsJsonArray("items").get(0).getAsJsonObject();
+        assertEquals(10, tenth.get("place").getAsInt());
+        assertEquals("Walrus10", string(tenth, "leaderName"));
         assertEquals("FULL", string(success(call(alice, "info", id("morzh"))), "status"));
         fail(store.reserve(alice, UUID.randomUUID(), id("morzh"), null));
+    }
+
+    @Test
+    public void unlimitedStandingsListPlayersInSubmissionOrder() throws Exception {
+        success(save(admin, challenge("plain", "INDIVIDUAL", "SINGLE", 0), -1));
+        submit(bob, "plain", UUID.randomUUID(), null);
+        submit(alice, "plain", UUID.randomUUID(), null);
+        JsonObject response = success(call(cara, "challenge.standings", id("plain")));
+        assertFalse(response.get("ranked").getAsBoolean());
+        JsonArray rows = response.getAsJsonArray("items");
+        assertEquals(2, rows.size());
+        assertEquals("Bob", string(rows.get(0).getAsJsonObject(), "name"));
+        assertEquals("Alice", string(rows.get(1).getAsJsonObject(), "name"));
     }
 
     @Test

@@ -207,6 +207,16 @@ public final class ChallengeRules {
         return first == 0 || place >= first && place <= reward.get("last").getAsLong();
     }
 
+    public static long rankedPlaces(JsonObject challenge) {
+        long limit = challenge.get("places").getAsLong();
+        if (limit > 0) return limit;
+        long last = 0;
+        for (JsonElement reward : challenge.getAsJsonArray("rewards")) {
+            last = Math.max(last, reward.getAsJsonObject().get("last").getAsLong());
+        }
+        return last;
+    }
+
     public static final class Period {
         public final String key;
         public final long starts;

@@ -63,6 +63,7 @@ abstract class EventScreen extends GuiScreen {
     private Request pending;
     private Confirmation confirmation;
     private ScrollTrack scrollTrack;
+    private int scrollRail;
     private IntConsumer scrollTo;
     private int scrollGrab = -1;
 
@@ -165,6 +166,7 @@ abstract class EventScreen extends GuiScreen {
     protected abstract void layout();
     protected void remember() {}
     protected void scroll(int lines) {}
+    protected void scroll(int lines, int x, int y) { scroll(lines); }
     protected boolean enter() { return false; }
     protected int navigationRows() { return 1; }
     protected boolean centeredDialog() { return false; }
@@ -370,6 +372,10 @@ abstract class EventScreen extends GuiScreen {
         ((FlatButton) button).accent = true;
     }
 
+    final void filledAccent(GuiButton button) {
+        ((FlatButton) button).filledAccent = true;
+    }
+
     final void navigationTab(String label, int x, int y, int width, boolean selected, Runnable action) {
         FlatButton tab = (FlatButton) button(label, x, y, width, action);
         tab.navigation = true;
@@ -432,12 +438,17 @@ abstract class EventScreen extends GuiScreen {
     }
 
     final void scrollIndicator(int offset, int shown, int total, int start, int end, IntConsumer change) {
+        scrollIndicator(offset, shown, total, start, end, rightContent() + 3, change);
+    }
+
+    final void scrollIndicator(int offset, int shown, int total, int start, int end, int rail, IntConsumer change) {
         scrollTrack = ScrollTrack.create(start, end, offset, shown, total);
+        scrollRail = rail;
         scrollTo = change;
     }
 
     private boolean onScrollTrack(int x, int y) {
-        return scrollTrack != null && x >= rightContent() && x < rightContent() + 10 && scrollTrack.contains(y);
+        return scrollTrack != null && x >= scrollRail - 3 && x < scrollRail + 7 && scrollTrack.contains(y);
     }
 
     final List<String> wrap(String value, int width) {
@@ -469,7 +480,7 @@ abstract class EventScreen extends GuiScreen {
             fontRendererObj.drawString(clipped(banner, inner), leftContent(), frameBottom - gap() - textHeight(), bannerColor);
         }
         if (scrollTrack != null) {
-            int rail = rightContent() + 3;
+            int rail = scrollRail;
             GuiArtwork.rounded(rail, scrollTrack.top, rail + 4, scrollTrack.bottom, 2, CARD);
             GuiArtwork.rounded(rail, scrollTrack.thumbTop, rail + 4, scrollTrack.thumbBottom, 2,
                     scrollGrab >= 0 || onScrollTrack(mouseX, mouseY) ? ACCENT : MUTED);
@@ -639,7 +650,7 @@ abstract class EventScreen extends GuiScreen {
         int x = Mouse.getEventX() * width / mc.displayWidth;
         int y = height - Mouse.getEventY() * height / mc.displayHeight - 1;
         for (TextArea area : textAreas) if (area.wheel(x, y, direction)) return;
-        scroll(direction);
+        scroll(direction, x, y);
     }
 
     static String tr(String name, Object... args) {
@@ -697,6 +708,7 @@ abstract class EventScreen extends GuiScreen {
         private final String details;
         private boolean accent;
         private boolean navigation;
+        private boolean filledAccent;
 
         FlatButton(int id, int x, int y, int width, String text, String details) {
             super(id, x, y, width, details == null ? EventScreen.this.buttonHeight() : EventScreen.this.rowHeight(), text);
@@ -717,7 +729,10 @@ abstract class EventScreen extends GuiScreen {
                         accent ? GuiArtwork.TAB_ACTIVE : field_146123_n && !busy() ? INK : MUTED);
                 return;
             }
-            int color = enabled && field_146123_n && !busy() ? LINE : CARD;
+            boolean available = enabled && !busy();
+            boolean hovered = available && field_146123_n;
+            int color = hovered ? LINE : CARD;
+            if (filledAccent) color = !available ? 0xFF414349 : hovered ? 0xFFFFEC78 : ACCENT;
             GuiArtwork.rounded(xPosition, yPosition, xPosition + width, yPosition + height, 5, color);
             if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, ACCENT);
             int centerY = yPosition + (height - textHeight()) / 2;
@@ -727,8 +742,11 @@ abstract class EventScreen extends GuiScreen {
                 if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, titleY + textHeight() + 3, MUTED);
             } else {
                 int labelX = xPosition + (width - fontRendererObj.getStringWidth(displayString)) / 2;
-                fontRendererObj.drawString(displayString, labelX, centerY,
-                        !enabled || busy() ? MUTED : accent ? ACCENT : INK);
+                if (filledAccent && available) {
+                    fontRendererObj.drawStringWithShadow(displayString, labelX, centerY, 0xFFFFFFFF);
+                } else {
+                    fontRendererObj.drawString(displayString, labelX, centerY, !available ? MUTED : accent ? ACCENT : INK);
+                }
             }
         }
     }

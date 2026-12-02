@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import ru.spark108.teamevents.api.Ports.Actor;
+import ru.spark108.teamevents.core.ChallengeRules;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -21,6 +22,66 @@ final class Ranking {
         this.sql = sql;
         this.challenges = challenges;
         this.teams = teams;
+    }
+
+    JsonObject standings(Actor actor, JsonObject input) throws SQLException {
+        String id = id(input, "id");
+        JsonObject challenge = challenges.getPublic(actor, id);
+        String period = challenges.period(challenge).key;
+        long rankLimit = ChallengeRules.rankedPlaces(challenge);
+        boolean ranked = rankLimit > 0;
+        long occupied = challenges.occupied(id, period);
+        String where = " FROM submissions WHERE challenge_id = ? AND period_key = ? AND disqualified = 0";
+        long total = ranked ? Math.max(occupied, rankLimit) : sql.scalar("SELECT COUNT(*)" + where, id, period);
+        int size = (int) number(input, "size", 10, 1, 50);
+        long offset = number(input, "offset", 0, 0, Long.MAX_VALUE - 50);
+        if (offset >= total) offset = total == 0 ? 0 : (total - 1) / size * size;
+        int count = (int) Math.min(size, total - offset);
+        String columns = "SELECT place,participation,snapshot";
+        List<JsonObject> found = ranked ? sql.select(columns + where + " AND place > ? AND place <= ? ORDER BY place",
+                Ranking::standing, id, period, offset, offset + count)
+                : sql.select(columns + where + " ORDER BY place LIMIT ? OFFSET ?",
+                Ranking::standing, id, period, count, offset);
+
+        JsonArray rows = new JsonArray();
+        if (ranked) {
+            int entry = 0;
+            for (int i = 1; i <= count; i++) {
+                long place = offset + i;
+                if (entry < found.size() && found.get(entry).get("place").getAsLong() == place) {
+                    rows.add(found.get(entry++));
+                } else {
+                    JsonObject slot = new JsonObject();
+                    slot.addProperty("place", place);
+                    slot.addProperty("vacant", place > occupied);
+                    rows.add(slot);
+                }
+            }
+        } else {
+            for (JsonObject row : found) rows.add(row);
+        }
+        JsonObject response = result(true, "ok");
+        response.add("items", rows);
+        response.addProperty("periodId", period);
+        response.addProperty("offset", offset);
+        response.addProperty("size", size);
+        response.addProperty("more", offset + count < total);
+        response.addProperty("ranked", ranked);
+        return response;
+    }
+
+    private static JsonObject standing(ResultSet row) throws SQLException {
+        JsonObject snapshot = parse(row.getString("snapshot"));
+        JsonObject result = new JsonObject();
+        result.addProperty("place", row.getLong("place"));
+        if ("TEAM".equals(row.getString("participation"))) {
+            JsonObject team = Teams.teamSummary(snapshot.getAsJsonObject("team"), 0);
+            result.add("name", team.get("name"));
+            if (team.has("leaderName")) result.add("leaderName", team.get("leaderName"));
+        } else {
+            result.add("name", snapshot.get("submitter"));
+        }
+        return result;
     }
 
     JsonObject top(Actor actor, JsonObject input) throws SQLException {
