@@ -44,8 +44,10 @@ public final class ModConfig {
                 (!host.matches("[A-Za-z0-9._-]+|\\[[0-9a-fA-F:]+\\]") || !database.matches("[A-Za-z0-9_]{1,64}"))) {
             throw new IllegalArgumentException("Invalid MySQL host or database name");
         }
-        mysqlUrl = "jdbc:mysql://" + host + ":" + port + "/" + database
-                + "?connectTimeout=5000&socketTimeout=10000&characterEncoding=UTF-8";
+        String sslMode = config.getString("sslMode", "database.mysql", "disable", "TLS connection mode",
+                new String[]{"disable", "trust", "verify-ca", "verify-full"});
+        mysqlUrl = "jdbc:mariadb://" + host + ":" + port + "/" + database
+                + "?connectTimeout=5000&socketTimeout=10000&sslMode=" + sslMode;
         mysqlUser = config.getString("username", "database.mysql", "teamevents", "MySQL username");
         mysqlPassword = config.getString("password", "database.mysql", "", "MySQL password, server only");
         skyblock = config.getBoolean("enabled", "integration.skyblock", false, "Use a registered island provider");

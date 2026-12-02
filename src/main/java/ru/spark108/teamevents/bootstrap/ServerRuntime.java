@@ -25,22 +25,26 @@ import java.util.function.Consumer;
 public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, AutoCloseable {
     private static final int CAPACITY = 256;
     private static final int MAX_CALLBACKS_PER_TICK = 64;
+    private static final int MAX_IN_FLIGHT_REQUESTS = 64;
 
     private final Logger log;
     private final File configFile;
     private final Path world;
     private final Path imports;
+    private final Thread gameThread;
     private final ArrayBlockingQueue<Runnable> callbacks = new ArrayBlockingQueue<>(CAPACITY);
     private final ExecutorService worker;
     private volatile boolean running = true;
     private Ports.Store store;
     private ModConfig config;
     private Ports.Gateway gateway;
+    private int inFlight;
 
     public ServerRuntime(Logger log, File configFile, Path world, ModConfig settings) {
         this.log = log;
         this.configFile = configFile;
         this.world = world;
+        this.gameThread = Thread.currentThread();
         this.imports = configFile.toPath().toAbsolutePath().getParent().resolve("teamevents").resolve("imports");
         this.config = settings;
         this.gateway = gameGateway(settings);
@@ -60,7 +64,7 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
                 }
             }
         };
-        worker.execute(this::openStore);
+        worker.execute(() -> openStore(settings));
     }
 
     private Ports.Gateway gameGateway(ModConfig settings) {
@@ -68,20 +72,18 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
                 settings.economyProvider, settings.economyCommand, settings.permissionProvider, imports);
     }
 
-    private void openStore() {
+    private void openStore(ModConfig settings) {
         try {
             Path backups = world.resolve("data").resolve("teamevents-backups");
-            if ("mysql".equals(config.databaseType)) {
-                Class.forName("com.mysql.cj.jdbc.Driver");
-                store = new EventStore(config.mysqlUrl, config.mysqlUser, config.mysqlPassword,
-                        Clock.systemUTC(), config.zone, backups);
+            if ("mysql".equals(settings.databaseType)) {
+                store = new EventStore(settings.mysqlUrl, settings.mysqlUser, settings.mysqlPassword,
+                        Clock.systemUTC(), settings.zone, backups);
             } else {
-                Class.forName("org.sqlite.JDBC");
-                Path sqlite = config.sqliteFile(world);
+                Path sqlite = settings.sqliteFile(world);
                 Files.createDirectories(sqlite.toAbsolutePath().getParent());
-                store = new EventStore("jdbc:sqlite:" + sqlite, "", "", Clock.systemUTC(), config.zone, backups);
+                store = new EventStore("jdbc:sqlite:" + sqlite, "", "", Clock.systemUTC(), settings.zone, backups);
             }
-            log.info("TeamEvents database ready ({})", config.databaseType);
+            log.info("TeamEvents database ready ({})", settings.databaseType);
         } catch (Exception | LinkageError failure) {
             log.error("TeamEvents database initialization failed ({}). Check the storage configuration.",
                     failure.getClass().getSimpleName());
@@ -113,11 +115,13 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
     @Override
     public void game(Runnable job) {
         if (!running) return;
+        if (Thread.currentThread() == gameThread) {
+            job.run();
+            return;
+        }
         try {
-            // Apply backpressure off the server thread. A response can require a database reservation to be released.
-            if (!callbacks.offer(job, 5, TimeUnit.SECONDS) && running) {
-                log.error("TeamEvents callback queue exhausted. Pending effects require recovery.");
-            }
+            // Keep each accepted database result until the server can act on its reservation.
+            while (running && !callbacks.offer(job, 100, TimeUnit.MILLISECONDS)) { }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
         }
@@ -128,6 +132,10 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
         return running;
     }
 
+    public String language() {
+        return config.language;
+    }
+
     @Override
     public void request(ICommandSender sender, String action, UUID requestId, JsonObject input,
                         Consumer<JsonObject> response) {
@@ -135,28 +143,38 @@ public final class ServerRuntime implements Ports.Scheduler, Ports.Gateway, Auto
             response.accept(Ports.result(false, "server_stopping"));
             return;
         }
+        if (inFlight >= MAX_IN_FLIGHT_REQUESTS) {
+            response.accept(Ports.result(false, "server_busy"));
+            return;
+        }
+        inFlight++;
+        Consumer<JsonObject> finish = result -> {
+            inFlight--;
+            response.accept(result);
+        };
         if ("admin.reload".equals(action)) {
             gateway.request(sender, "admin.list", requestId, new JsonObject(), allowed -> {
                 if (!allowed.get("ok").getAsBoolean()) {
-                    response.accept(allowed);
+                    finish.accept(allowed);
                     return;
                 }
-                try {
-                    ModConfig updated = ModConfig.read(configFile);
-                    if (!config.sameStartupSettings(updated)) {
-                        response.accept(Ports.result(false, "restart_required"));
-                        return;
-                    }
-                    gateway = gameGateway(updated);
-                    config = updated;
-                    response.accept(Ports.result(true, "reloaded"));
-                } catch (RuntimeException failure) {
-                    log.warn("TeamEvents configuration reload failed ({})", failure.getClass().getSimpleName());
-                    response.accept(Ports.result(false, "config_error"));
-                }
+                finish.accept(reload());
             });
         } else {
-            gateway.request(sender, action, requestId, input, response);
+            gateway.request(sender, action, requestId, input, finish);
+        }
+    }
+
+    private JsonObject reload() {
+        try {
+            ModConfig updated = ModConfig.read(configFile);
+            if (!config.sameStartupSettings(updated)) return Ports.result(false, "restart_required");
+            gateway = gameGateway(updated);
+            config = updated;
+            return Ports.result(true, "reloaded");
+        } catch (RuntimeException failure) {
+            log.warn("TeamEvents configuration reload failed ({})", failure.getClass().getSimpleName());
+            return Ports.result(false, "config_error");
         }
     }
 

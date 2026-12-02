@@ -24,7 +24,7 @@ import java.io.File;
 import java.nio.file.Path;
 
 @Mod(modid = TeamEvents.ID, name = "TeamEvents by Spark108", version = "@VERSION@",
-        acceptedMinecraftVersions = "[1.7.10]")
+        acceptedMinecraftVersions = "[1.7.10]", dependencies = "after:lemonelementa")
 public final class TeamEvents {
     public static final String ID = "teamevents";
 
@@ -55,13 +55,14 @@ public final class TeamEvents {
         File save = DimensionManager.getCurrentSaveRootDirectory();
         Path world = (save == null ? new File(event.getServer().getFolderName()) : save).toPath().toAbsolutePath();
         server = new ServerRuntime(log, configFile, world, config);
-        event.registerServerCommand(new EventCommand(network, this::gateway));
+        event.registerServerCommand(new EventCommand(network, this::gateway, this::language));
     }
 
     @Mod.EventHandler
     public void stopping(FMLServerStoppingEvent event) {
         ServerRuntime old = server;
         server = null;
+        network.clear();
         if (old != null) old.close();
     }
 
@@ -84,5 +85,10 @@ public final class TeamEvents {
         if (current != null) return current;
         return (sender, action, requestId, input, response) ->
                 response.accept(Ports.result(false, "server_unavailable"));
+    }
+
+    private String language() {
+        ServerRuntime current = server;
+        return current == null ? config.language : current.language();
     }
 }

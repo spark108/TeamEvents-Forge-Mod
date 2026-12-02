@@ -25,7 +25,7 @@ configurations {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'lib')
     embeddedJdbc('org.xerial:sqlite-jdbc:3.42.0.1') { transitive = false }
-    embeddedJdbc('com.mysql:mysql-connector-j:8.0.33') { transitive = false }
+    embeddedJdbc('org.mariadb.jdbc:mariadb-java-client:3.5.11') { transitive = false }
     testImplementation 'junit:junit:4.13.2'
 }
 
