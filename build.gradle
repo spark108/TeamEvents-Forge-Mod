@@ -68,3 +68,11 @@ processResources {
 jar {
     from(jdbcArchives, jdbcContents)
 }
+
+def releaseJar = tasks.register('releaseJar', Copy) {
+    dependsOn tasks.named('reobf')
+    from tasks.named('jar', Jar).flatMap { it.archiveFile }
+    into layout.buildDirectory.dir('release')
+}
+
+assemble.dependsOn releaseJar
