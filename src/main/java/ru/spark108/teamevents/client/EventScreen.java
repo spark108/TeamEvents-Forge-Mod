@@ -37,6 +37,9 @@ abstract class EventScreen extends GuiScreen {
     static final int MUTED = GuiArtwork.MUTED;
     static final int ACCENT = GuiArtwork.ACCENT;
     static final int ERROR = 0xffffb1a6;
+    private static final int MUTED_ROW = 0xFF171B24;
+    private static final int MUTED_ROW_HOVER = 0xFF222733;
+    private static final int MUTED_ROW_DETAILS = 0xFF828A9D;
 
     final EventNetwork network;
     int inner;
@@ -96,11 +99,13 @@ abstract class EventScreen extends GuiScreen {
     private static final class Icon {
         final ItemStack stack;
         final int x, y;
+        final boolean muted;
 
-        Icon(ItemStack stack, int x, int y) {
+        Icon(ItemStack stack, int x, int y, boolean muted) {
             this.stack = stack;
             this.x = x;
             this.y = y;
+            this.muted = muted;
         }
     }
 
@@ -370,11 +375,7 @@ abstract class EventScreen extends GuiScreen {
         return button;
     }
 
-    final void rowButton(String title, String subtitle, int x, int y, int width, Runnable action) {
-        rowButton(title, subtitle, "", x, y, width, action);
-    }
-
-    final void rowButton(String title, String subtitle, String reward, int x, int y, int width, Runnable action) {
+    final void rowButton(String title, String subtitle, String reward, int x, int y, int width, boolean muted, Runnable action) {
         int id = actions.size();
         String shortTitle = clipped(title, width - 14);
         String shortReward = clipped(reward, (width - 14) / 3);
@@ -382,6 +383,7 @@ abstract class EventScreen extends GuiScreen {
         String shortDetails = clipped(subtitle, width - 14 - rewardSpace);
         FlatButton button = new FlatButton(id, x, y, width, shortTitle, shortDetails);
         button.reward = shortReward;
+        button.muted = muted;
         addButton(button, action);
         if (!shortTitle.equals(title) || !shortDetails.equals(subtitle) || !shortReward.equals(reward)) {
             hints.put(id, title + "  •  " + subtitle + (reward.isEmpty() ? "" : "  •  " + reward));
@@ -433,12 +435,13 @@ abstract class EventScreen extends GuiScreen {
         tab.accent = selected;
     }
 
-    final void icon(String registryId, int damage, int x, int y) {
-        icon(itemStack(registryId, damage), x, y);
+    final void icon(String registryId, int damage, int x, int y, boolean muted) {
+        ItemStack stack = itemStack(registryId, damage);
+        if (stack != null) icons.add(new Icon(stack, x, y, muted));
     }
 
     final void icon(ItemStack stack, int x, int y) {
-        if (stack != null) icons.add(new Icon(stack, x, y));
+        if (stack != null) icons.add(new Icon(stack, x, y, false));
     }
 
     static ItemStack itemStack(String registryId, int damage) {
@@ -590,7 +593,7 @@ abstract class EventScreen extends GuiScreen {
 
     private void drawIcon(Icon icon) {
         int size = iconSize();
-        GuiArtwork.rounded(icon.x - 3, icon.y - 3, icon.x + size + 3, icon.y + size + 3, 5, CARD);
+        GuiArtwork.rounded(icon.x - 3, icon.y - 3, icon.x + size + 3, icon.y + size + 3, 5, icon.muted ? MUTED_ROW : CARD);
         net.minecraft.client.renderer.RenderHelper.enableGUIStandardItemLighting();
         GL11.glPushMatrix();
         try {
@@ -600,6 +603,15 @@ abstract class EventScreen extends GuiScreen {
         } finally {
             GL11.glPopMatrix();
             net.minecraft.client.renderer.RenderHelper.disableStandardItemLighting();
+        }
+        if (icon.muted) {
+            GL11.glPushAttrib(GL11.GL_ENABLE_BIT);
+            try {
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+                drawRect(icon.x, icon.y, icon.x + size, icon.y + size, 0x60171B24);
+            } finally {
+                GL11.glPopAttrib();
+            }
         }
     }
 
@@ -811,6 +823,7 @@ abstract class EventScreen extends GuiScreen {
     private final class FlatButton extends GuiButton {
         private final String details;
         private String reward = "";
+        private boolean muted;
         private boolean accent;
         private boolean navigation;
         private boolean filledAccent;
@@ -836,16 +849,16 @@ abstract class EventScreen extends GuiScreen {
             }
             boolean available = enabled && !busy();
             boolean hovered = available && field_146123_n;
-            int color = hovered ? LINE : CARD;
+            int color = muted ? (hovered ? MUTED_ROW_HOVER : MUTED_ROW) : (hovered ? LINE : CARD);
             if (filledAccent) color = !available ? 0xFF414349 : hovered ? 0xFFFFEC78 : ACCENT;
             GuiArtwork.rounded(xPosition, yPosition, xPosition + width, yPosition + height, 5, color);
             if (accent) GuiArtwork.rounded(xPosition + 3, yPosition + 4, xPosition + 5, yPosition + height - 4, 1, ACCENT);
             int centerY = yPosition + (height - textHeight()) / 2;
             if (details != null) {
                 int titleY = details.isEmpty() && reward.isEmpty() ? centerY : yPosition + (height - 2 * textHeight() - 1) / 2;
-                fontRendererObj.drawString(displayString, xPosition + 7, titleY, INK);
+                fontRendererObj.drawString(displayString, xPosition + 7, titleY, muted ? MUTED : INK);
                 int subtitleY = titleY + textHeight() + 3;
-                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, subtitleY, MUTED);
+                if (!details.isEmpty()) fontRendererObj.drawString(details, xPosition + 7, subtitleY, muted ? MUTED_ROW_DETAILS : MUTED);
                 if (!reward.isEmpty()) {
                     fontRendererObj.drawString(reward, xPosition + width - 7 - textWidth(reward), subtitleY, ACCENT);
                 }

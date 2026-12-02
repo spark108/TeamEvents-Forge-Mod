@@ -720,8 +720,10 @@ final class Dashboard extends EventScreen {
             if (y + rowHeight() > rowBottom()) break;
             JsonObject row = object(entry);
             String id = text(row, "id", "");
-            row(text(row, "title", id), join(id, name(text(row, "status", "")), name(text(row, "type", ""))),
-                    text(row, "icon", ""), y, () -> open(new ChallengeEditor(network, this, id, false)));
+            String status = text(row, "status", "ACTIVE");
+            boolean muted = !"ACTIVE".equals(status) && !"FULL".equals(status);
+            row(text(row, "title", id), join(id, name(text(row, "type", ""))), text(row, "icon", ""), "", y, muted,
+                    () -> open(new ChallengeEditor(network, this, id, false)));
             y += rowStep();
         }
         emptyIfNeeded(y);
@@ -867,9 +869,13 @@ final class Dashboard extends EventScreen {
     }
 
     private void row(String title, String subtitle, String item, String reward, int y, Runnable operation) {
+        row(title, subtitle, item, reward, y, false, operation);
+    }
+
+    private void row(String title, String subtitle, String item, String reward, int y, boolean muted, Runnable operation) {
         int itemSpace = item.isEmpty() ? 0 : iconSize() + gap() + 6;
-        rowButton(title, subtitle, reward, leftContent() + itemSpace, y, inner - itemSpace, operation);
-        if (!item.isEmpty()) icon(item, 0, leftContent() + 3, y + (rowHeight() - iconSize()) / 2);
+        rowButton(title, subtitle, reward, leftContent() + itemSpace, y, inner - itemSpace, muted, operation);
+        if (!item.isEmpty()) icon(item, 0, leftContent() + 3, y + (rowHeight() - iconSize()) / 2, muted);
     }
 
     private void emptyIfNeeded(int y) {
