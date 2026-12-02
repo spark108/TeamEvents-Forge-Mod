@@ -271,7 +271,8 @@ public final class EventCommand extends CommandBase {
     private void print(ICommandSender sender, Route route, JsonObject result) {
         String code = text(result, "code", "server_error");
         if (!EventNetwork.success(result)) {
-            status(sender, false, code);
+            if ("invite_cooldown".equals(code)) status(sender, false, code, number(result, "seconds", 1));
+            else status(sender, false, code);
             return;
         }
         switch (route) {
@@ -365,8 +366,9 @@ public final class EventCommand extends CommandBase {
         return text(team, "name", "");
     }
 
-    private void status(ICommandSender sender, boolean successful, String code) {
-        ChatComponentTranslation message = valueLabel("result", code.matches("[a-z0-9_]{1,64}") ? code : "server_error");
+    private void status(ICommandSender sender, boolean successful, String code, Object... args) {
+        String key = code.matches("[a-z0-9_]{1,64}") ? code : "server_error";
+        ChatComponentTranslation message = new ChatComponentTranslation("teamevents.result." + key, args);
         message.getChatStyle().setColor(successful ? EnumChatFormatting.GREEN : EnumChatFormatting.RED);
         deliver(sender, message);
     }

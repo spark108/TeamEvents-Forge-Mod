@@ -23,6 +23,8 @@ import static ru.spark108.teamevents.core.Json.*;
 
 final class Teams {
     private static final long INVITE_TTL = 86400000;
+    private static final long SEND_DELAY = 5000;
+    private static final long REINVITE_DELAY = 60000;
     private static final int MAX_MEMBERS = 128;
     private final Sql sql;
     private final Clock clock;
@@ -424,13 +426,27 @@ final class Teams {
         require(localTeam(target) == null, "already_in_team");
         require(team.getAsJsonArray("members").size() < MAX_MEMBERS, "team_full");
         String id = team.get("id").getAsString();
-        long expires = clock.millis() + INVITE_TTL;
-        sql.update("DELETE FROM team_invites WHERE expires_at <= ?", clock.millis());
+        String inviter = actor.id.toString();
+        long now = clock.millis();
+        Long previous = sql.first("SELECT sent_at FROM team_invite_cooldowns WHERE inviter = ? AND player_uuid = ?",
+                row -> row.getLong(1), inviter, target);
+        Long lastSend = sql.first("SELECT sent_at FROM team_invite_cooldowns WHERE inviter = ? ORDER BY sent_at DESC LIMIT 1",
+                row -> row.getLong(1), inviter);
+        long wait = Math.max(previous == null ? 0 : previous + REINVITE_DELAY - now,
+                lastSend == null ? 0 : lastSend + SEND_DELAY - now);
+        if (wait > 0) {
+            JsonObject out = result(false, "invite_cooldown");
+            out.addProperty("seconds", (wait + 999) / 1000);
+            return out;
+        }
+        sql.update("DELETE FROM team_invites WHERE expires_at <= ?", now);
         require(sql.scalar("SELECT COUNT(*) FROM team_invites WHERE team_id = ? AND player_uuid <> ?", id, target)
                 < MAX_MEMBERS, "too_many_invites");
         sql.update("DELETE FROM team_invites WHERE team_id = ? AND player_uuid = ?", id, target);
         sql.update("INSERT INTO team_invites(team_id,player_uuid,inviter,expires_at) VALUES (?,?,?,?)",
-                id, target, actor.id.toString(), expires);
+                id, target, inviter, now + INVITE_TTL);
+        sql.update("DELETE FROM team_invite_cooldowns WHERE sent_at <= ?", now - REINVITE_DELAY);
+        sql.update("INSERT INTO team_invite_cooldowns(inviter,player_uuid,sent_at) VALUES (?,?,?)", inviter, target, now);
         JsonObject out = result(true, "invited");
         out.add("team", team);
         out.addProperty("recipientId", target);

@@ -85,6 +85,7 @@ public final class DatabaseBoundaryTest {
         Path directory = folder.newFolder().toPath();
         Actor joining = actor(false);
         Actor otherTeamLeader = actor(false);
+        AdjustableClock clock = new AdjustableClock();
         String url = "jdbc:sqlite:" + directory.resolve("events.sqlite");
         try (EventStore initial = store(url, "", "", directory)) {
             ok(initial.execute(operator, "player.remember", new JsonObject(), null));
@@ -92,10 +93,12 @@ public final class DatabaseBoundaryTest {
         try (Connection connection = DriverManager.getConnection(url);
              Statement migrationFixture = connection.createStatement()) {
             migrationFixture.executeUpdate("DROP TABLE submission_roster_guards");
-            migrationFixture.executeUpdate("DELETE FROM schema_version WHERE version = 2");
+            migrationFixture.executeUpdate("DROP TABLE team_invite_cooldowns");
+            migrationFixture.executeUpdate("DELETE FROM schema_version WHERE version >= 2");
         }
-        try (EventStore store = store(url, "", "", directory)) {
+        try (EventStore store = new EventStore(url, "", "", clock, ZoneOffset.UTC, directory)) {
             prepareTeam(store, "Active roster", player);
+            clock.advance(5);
             ok(store.execute(joining, "player.remember", new JsonObject(), null));
             JsonObject target = new JsonObject();
             target.addProperty("player", joining.id.toString());
@@ -113,6 +116,36 @@ public final class DatabaseBoundaryTest {
 
             ok(store.abort(operator, operation, false));
             ok(store.execute(joining, "team.accept", json("{teamId:'Active roster'}"), null));
+        }
+    }
+
+    @Test public void invitationCooldownSurvivesDeclineAndDatabaseRestart() throws Exception {
+        Path directory = folder.newFolder().toPath();
+        String url = "jdbc:sqlite:" + directory.resolve("events.sqlite");
+        AdjustableClock clock = new AdjustableClock();
+        Actor other = actor(false);
+        JsonObject firstTarget = new JsonObject();
+        firstTarget.addProperty("player", player.id.toString());
+        JsonObject secondTarget = new JsonObject();
+        secondTarget.addProperty("player", other.id.toString());
+        try (EventStore store = new EventStore(url, "", "", clock, ZoneOffset.UTC, directory)) {
+            ok(store.execute(operator, "team.create", json("{name:'Invitations'}"), null));
+            ok(store.execute(player, "player.remember", new JsonObject(), null));
+            ok(store.execute(other, "player.remember", new JsonObject(), null));
+            ok(store.execute(operator, "team.invite", firstTarget, null));
+            ok(store.execute(player, "team.decline", json("{teamId:'Invitations'}"), null));
+            JsonObject blocked = store.execute(operator, "team.invite", secondTarget, null);
+            assertCode("invite_cooldown", blocked);
+            assertEquals(5, blocked.get("seconds").getAsInt());
+        }
+        try (EventStore store = new EventStore(url, "", "", clock, ZoneOffset.UTC, directory)) {
+            clock.advance(5);
+            ok(store.execute(operator, "team.invite", secondTarget, null));
+            JsonObject blocked = store.execute(operator, "team.invite", firstTarget, null);
+            assertCode("invite_cooldown", blocked);
+            assertEquals(55, blocked.get("seconds").getAsInt());
+            clock.advance(55);
+            ok(store.execute(operator, "team.invite", firstTarget, null));
         }
     }
 
@@ -150,7 +183,8 @@ public final class DatabaseBoundaryTest {
 
     private static final class AdjustableClock extends Clock {
         private Instant current = Instant.parse("2026-03-29T12:00:00Z");
-        void advance() { current = current.plusSeconds(1); }
+        void advance() { advance(1); }
+        void advance(long seconds) { current = current.plusSeconds(seconds); }
         @Override public Instant instant() { return current; }
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(current, zone); }

@@ -27,7 +27,7 @@ import java.util.UUID;
 
 final class Sql implements AutoCloseable {
     private static final String[] TABLES = {
-        "schema_version", "players", "teams", "team_members", "team_member_history", "team_invites",
+        "schema_version", "players", "teams", "team_members", "team_member_history", "team_invites", "team_invite_cooldowns",
         "challenges", "challenge_conditions", "challenge_rewards", "challenge_periods", "submissions",
         "submission_members", "participant_locks", "team_locks", "team_nominations", "reward_queue",
         "submission_operations", "submission_roster_guards", "certificates", "audit_log", "wipes"
@@ -101,9 +101,17 @@ final class Sql implements AutoCloseable {
     private void migrate() throws SQLException {
         ddl("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)");
         long version = scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version");
-        if (version > 2) throw new SQLException("TeamEvents schema is newer than this mod");
+        if (version > 3) throw new SQLException("TeamEvents schema is newer than this mod");
         if (version == 0) migrateInitial();
         if (version < 2) migrateRosterGuards();
+        if (version < 3) migrateInviteCooldowns();
+    }
+
+    private void migrateInviteCooldowns() throws SQLException {
+        ddl("CREATE TABLE IF NOT EXISTS team_invite_cooldowns (inviter VARCHAR(36) NOT NULL, "
+                + "player_uuid VARCHAR(36) NOT NULL, sent_at BIGINT NOT NULL, PRIMARY KEY(inviter,player_uuid))");
+        index("ix_invite_cooldowns_date", "team_invite_cooldowns", "sent_at");
+        update("INSERT INTO schema_version(version, applied_at) VALUES (?, ?)", 3, Instant.now().toEpochMilli());
     }
 
     private void migrateRosterGuards() throws SQLException {

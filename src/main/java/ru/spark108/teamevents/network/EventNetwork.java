@@ -33,6 +33,7 @@ public final class EventNetwork {
     public static final int OPEN = 1;
     public static final int RESULT = 2;
     public static final int INVALIDATE = 3;
+    public static final int TEAM_INVITATION = 4;
 
     private static final UUID SIGNAL = new UUID(0, 0);
     private static final int MAX_PENDING = 128;
@@ -126,7 +127,7 @@ public final class EventNetwork {
         channel.registerMessage((IMessageHandler<Wire.Reply, Wire.Request>) (message, context) -> {
             if (context.side != Side.CLIENT) return null;
             ClientReceiver callback = receiver;
-            if (callback != null && message.kind >= OPEN && message.kind <= INVALIDATE) {
+            if (callback != null && message.kind >= OPEN && message.kind <= TEAM_INVITATION) {
                 JsonObject body = message.body();
                 if (body != null) callback.receive(message.kind, message.requestId, body);
             }
@@ -198,8 +199,26 @@ public final class EventNetwork {
         }
         service.request(sender, route.action, requestId, input, result -> {
             response.accept(result);
-            if (route.changesState && success(result)) invalidate();
+            if (route.changesState && success(result)) {
+                if (route == Route.INVITE) notifyInvite(sender, result);
+                invalidate();
+            }
         });
+    }
+
+    private void notifyInvite(ICommandSender sender, JsonObject result) {
+        String recipientId = ViewData.text(result, "recipientId", "");
+        String teamId = ViewData.text(ViewData.object(result, "team"), "id", "");
+        MinecraftServer server = MinecraftServer.getServer();
+        if (recipientId.isEmpty() || teamId.isEmpty() || server == null || server.getConfigurationManager() == null) return;
+        for (Object entry : server.getConfigurationManager().playerEntityList) {
+            EntityPlayerMP player = (EntityPlayerMP) entry;
+            if (!recipientId.equals(player.getUniqueID().toString()) || !live(player.playerNetServerHandler)) continue;
+            JsonObject invitation = ViewData.with("teamId", teamId);
+            invitation.addProperty("inviter", sender.getCommandSenderName());
+            channel.sendTo(new Wire.Reply(TEAM_INVITATION, SIGNAL, invitation), player);
+            return;
+        }
     }
 
     public static boolean success(JsonObject result) {

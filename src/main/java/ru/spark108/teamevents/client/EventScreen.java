@@ -40,7 +40,7 @@ abstract class EventScreen extends GuiScreen {
 
     final EventNetwork network;
     int inner;
-    private int frameInset;
+    private int frameLeft, frameTop, frameBottom;
     private int inset;
     private int headerHeight;
     private int footer;
@@ -127,12 +127,16 @@ abstract class EventScreen extends GuiScreen {
         if (started) remember();
         fontRendererObj = GuiArtwork.font(mc.fontRenderer);
         compact = height < 360 || width < 450;
-        frameInset = Math.max(8, Math.min(20, Math.round(Math.min(width, height) * 0.03F)));
-        inset = frameInset + (compact ? 12 : 18) + 7;
+        int margin = Math.max(8, Math.min(20, Math.round(Math.min(width, height) * 0.03F)));
+        boolean dialog = centeredDialog();
+        frameLeft = dialog ? Math.max(margin, (width - 320) / 2) : margin;
+        frameTop = dialog ? Math.max(margin, (height - 156) / 2) : margin;
+        frameBottom = height - frameTop;
+        inset = frameLeft + (dialog ? 14 : (compact ? 12 : 18) + 7);
         inner = width - 2 * inset;
-        headerHeight = frameInset + (compact ? 35 : 56);
+        headerHeight = frameTop + (dialog ? 34 : compact ? 35 : 56);
         contentTop = navigationY() + navigationRows() * buttonStep();
-        footer = height - frameInset - (textHeight() + 2 * gap()) - buttonHeight();
+        footer = frameBottom - (textHeight() + 2 * gap()) - buttonHeight();
         contentEnd = footer - gap();
         rebuild();
         if (!started) {
@@ -150,6 +154,8 @@ abstract class EventScreen extends GuiScreen {
     protected void scroll(int lines) {}
     protected boolean enter() { return false; }
     protected int navigationRows() { return 1; }
+    protected boolean centeredDialog() { return false; }
+    protected void drawBackdrop(float delta) { drawRect(0, 0, width, height, GuiArtwork.BACKDROP); }
     void invalidated() {}
 
     final void rebuild() {
@@ -242,7 +248,10 @@ abstract class EventScreen extends GuiScreen {
         }
         pending = null;
         if (EventNetwork.success(response)) clearBanner();
-        else result(text(response, "code", "server_error"), false);
+        else if ("invite_cooldown".equals(text(response, "code", ""))) {
+            banner = I18n.format("teamevents.result.invite_cooldown", number(response, "seconds", 1));
+            bannerColor = ERROR;
+        } else result(text(response, "code", "server_error"), false);
         current.response.accept(response);
     }
 
@@ -373,7 +382,7 @@ abstract class EventScreen extends GuiScreen {
     final int iconSize() { return compact ? 20 : 24; }
 
     final void headingIcon(String registryId, int damage) {
-        icon(registryId, damage, rightContent() - iconSize() - 3, (frameInset + headerHeight - iconSize()) / 2);
+        icon(registryId, damage, rightContent() - iconSize() - 3, (frameTop + headerHeight - iconSize()) / 2);
     }
 
     final void beginBody() {
@@ -407,15 +416,17 @@ abstract class EventScreen extends GuiScreen {
 
     @Override
     public final void drawScreen(int mouseX, int mouseY, float delta) {
-        drawRect(0, 0, width, height, GuiArtwork.BACKDROP);
-        GuiArtwork.surface(frameInset, frameInset, width - frameInset, height - frameInset,
+        drawBackdrop(delta);
+        GuiArtwork.surface(frameLeft, frameTop, width - frameLeft, frameBottom,
                 16, PAPER, GuiArtwork.FRAME_OUTLINE);
-        GuiArtwork.surface(leftContent() - 7, contentTop - gap() / 2,
-                rightContent() + 10, height - frameInset - 4, 12, GuiArtwork.TABLE_SURFACE, GuiArtwork.TABLE_OUTLINE);
-        float titleScale = compact ? 1.15F : 1.5F;
+        if (!centeredDialog()) {
+            GuiArtwork.surface(leftContent() - 7, contentTop - gap() / 2,
+                    rightContent() + 10, frameBottom - 4, 12, GuiArtwork.TABLE_SURFACE, GuiArtwork.TABLE_OUTLINE);
+        }
+        float titleScale = compact || centeredDialog() ? 1.15F : 1.5F;
         FontRenderer titleFont = GuiArtwork.headingFont(mc.fontRenderer);
         String title = clipped(titleFont, heading(), (int) ((inner - iconSize() - 18) / titleScale));
-        int titleY = (frameInset + headerHeight - (int) (titleFont.FONT_HEIGHT * titleScale)) / 2;
+        int titleY = (frameTop + headerHeight - (int) (titleFont.FONT_HEIGHT * titleScale)) / 2;
         GL11.glPushMatrix();
         try {
             GL11.glTranslatef(leftContent(), titleY, 0);
@@ -425,7 +436,7 @@ abstract class EventScreen extends GuiScreen {
             GL11.glPopMatrix();
         }
         if (!banner.isEmpty()) {
-            fontRendererObj.drawString(clipped(banner, inner), leftContent(), height - frameInset - gap() - textHeight(), bannerColor);
+            fontRendererObj.drawString(clipped(banner, inner), leftContent(), frameBottom - gap() - textHeight(), bannerColor);
         }
         if (scrollTrack != null) {
             int rail = rightContent() + 3;
@@ -441,7 +452,7 @@ abstract class EventScreen extends GuiScreen {
         super.drawScreen(mouseX, mouseY, delta);
         for (Icon icon : icons) drawIcon(icon);
         if (!banner.isEmpty() && mouseX >= leftContent() && mouseX < rightContent()
-                && mouseY >= height - frameInset - gap() - textHeight() && mouseY < height - frameInset
+                && mouseY >= frameBottom - gap() - textHeight() && mouseY < frameBottom
                 && fontRendererObj.getStringWidth(banner) > inner) {
             tooltip(banner, mouseX, mouseY);
             return;

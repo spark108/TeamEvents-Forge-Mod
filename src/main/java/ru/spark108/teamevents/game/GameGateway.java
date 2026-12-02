@@ -6,12 +6,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.event.ClickEvent;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.rcon.RConConsoleSource;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.ChatComponentTranslation;
-import net.minecraft.util.EnumChatFormatting;
 import net.minecraftforge.common.MinecraftForge;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -216,29 +214,10 @@ public final class GameGateway implements Ports.Gateway {
                 }
                 if (!action.startsWith("admin.")) { redact(answer); }
                 response.accept(answer);
-                if (ok(answer) && "team.invite".equals(action)) notifyInvite(actor, answer);
             } catch (RuntimeException unexpected) {
                 respondError(action, unexpected, response);
             }
         });
-    }
-
-    private static void notifyInvite(Actor inviter, JsonObject result) {
-        EntityPlayerMP recipient = online(UUID.fromString(string(result, "recipientId", "")));
-        if (recipient == null) return;
-        String teamId = string(object(result.get("team")), "id", "");
-        ChatComponentTranslation notice = new ChatComponentTranslation("teamevents.chat.team_invite", inviter.name);
-        notice.appendText(" ").appendSibling(inviteAction("accept", teamId, EnumChatFormatting.GREEN));
-        notice.appendText(" ").appendSibling(inviteAction("decline", teamId, EnumChatFormatting.RED));
-        recipient.addChatMessage(notice);
-    }
-
-    private static ChatComponentTranslation inviteAction(String action, String teamId, EnumChatFormatting color) {
-        ChatComponentTranslation label = new ChatComponentTranslation("teamevents.ui." + action);
-        ChatComponentTranslation button = new ChatComponentTranslation("teamevents.chat.invite_button", label);
-        button.getChatStyle().setColor(color).setChatClickEvent(
-                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/ti team " + action + " " + teamId));
-        return button;
     }
 
     private static void redact(JsonElement value) {
