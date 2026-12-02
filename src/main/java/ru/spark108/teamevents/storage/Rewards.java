@@ -164,7 +164,10 @@ final class Rewards {
 
     private static JsonObject delivery(ResultSet row, boolean privateFields) throws SQLException {
         JsonObject payment = parse(row.getString("payload"));
-        if (!privateFields) payment.remove("command");
+        if (!privateFields) {
+            payment.remove("command");
+            payment.remove("nbt");
+        }
         payment.addProperty("id", row.getLong("id"));
         payment.addProperty("state", row.getString("state"));
         payment.addProperty("status", row.getString("state"));
@@ -211,3 +214,4 @@ final class Rewards {
         }
     }
 }
+

@@ -203,14 +203,16 @@ final class Teams {
         String leader = team.get("leader").getAsString();
         String name = team.get("name").getAsString();
         long revision = team.get("revision").getAsLong();
-        String source = sql.first("SELECT source FROM teams WHERE id = ?", row -> row.getString(1), id);
-        require(source == null || "SKYBLOCK".equals(source), "invalid_team");
-        if (source == null) {
+        String[] before = sql.first("SELECT source,leader FROM teams WHERE id = ?",
+                row -> new String[]{row.getString(1), row.getString(2)}, id);
+        require(before == null || "SKYBLOCK".equals(before[0]), "invalid_team");
+        if (before == null) {
             sql.update("INSERT INTO teams(id,name,name_key,leader,source,revision,created_at) VALUES (?,?,?,?,?,?,?)",
                     id, name, "@" + id, leader, "SKYBLOCK", revision, clock.millis());
         } else {
             sql.update("UPDATE teams SET leader = ?, revision = ? WHERE id = ? AND (leader <> ? OR revision <> ?)",
                     leader, revision, id, leader, revision);
+            if (!leader.equals(before[1])) sql.update("DELETE FROM team_nominations WHERE team_id = ?", id);
         }
         List<String> previous = sql.select("SELECT player_uuid FROM team_members WHERE team_id = ?",
                 row -> row.getString(1), id);
@@ -218,6 +220,7 @@ final class Teams {
             if (member(team, player) == null) {
                 history(id, player, "SYNC_LEAVE", "");
                 sql.update("DELETE FROM team_members WHERE team_id = ? AND player_uuid = ?", id, player);
+                sql.update("DELETE FROM team_nominations WHERE team_id = ? AND player_uuid = ?", id, player);
             }
         }
         for (JsonElement element : team.getAsJsonArray("members")) {
@@ -232,7 +235,7 @@ final class Teams {
                 }
             } else {
                 insertMember(id, player, role, joined);
-                if (source != null) lockNewMember(id, player);
+                if (before != null) lockNewMember(id, player);
             }
         }
     }
@@ -272,6 +275,21 @@ final class Teams {
         member.addProperty("role", role);
         member.addProperty("joinedAt", joined);
         return member;
+    }
+
+    static JsonObject teamSummary(JsonObject team, int maxMembers) {
+        JsonObject preview = new JsonObject();
+        for (String key : new String[]{"id", "name", "leader", "source", "revision"}) {
+            preview.add(key, team.get(key));
+        }
+        JsonArray members = team.getAsJsonArray("members");
+        preview.addProperty("memberCount", members.size());
+        if (maxMembers > 0) {
+            JsonArray small = new JsonArray();
+            for (int i = 0; i < Math.min(maxMembers, members.size()); i++) small.add(members.get(i));
+            preview.add("members", small);
+        }
+        return preview;
     }
 
     static boolean sameRoster(JsonObject a, JsonObject b) {
@@ -454,8 +472,21 @@ final class Teams {
     private JsonObject nominate(JsonObject team, JsonObject input, String kind) throws SQLException {
         String id = id(input, "id");
         require(sql.scalar("SELECT COUNT(*) FROM challenges WHERE id = ? AND deleted = 0", id) > 0, "challenge_not_found");
-        String player = target(input);
-        require(member(team, player) != null, "not_in_team");
+        String candidate = text(input, "player", "", 64);
+        String player = null;
+        for (JsonElement element : team.getAsJsonArray("members")) {
+            JsonObject member = element.getAsJsonObject();
+            String memberId = member.get("id").getAsString();
+            if (candidate.equalsIgnoreCase(memberId)) {
+                player = memberId;
+                break;
+            }
+            if (candidate.equalsIgnoreCase(member.get("name").getAsString())) {
+                require(player == null, "ambiguous_player");
+                player = memberId;
+            }
+        }
+        require(player != null, "not_in_team");
         String teamId = team.get("id").getAsString();
         sql.update("DELETE FROM team_nominations WHERE team_id = ? AND challenge_id = ? AND kind = ?", teamId, id, kind);
         sql.update("INSERT INTO team_nominations(team_id,challenge_id,kind,player_uuid) VALUES (?,?,?,?)", teamId, id, kind, player);
@@ -478,4 +509,5 @@ final class Teams {
         sql.update("UPDATE teams SET revision = revision + 1 WHERE id = ?", id);
     }
 }
+
 

@@ -1,6 +1,7 @@
 package ru.spark108.teamevents.storage;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import ru.spark108.teamevents.api.Ports.Actor;
 
@@ -132,9 +133,35 @@ final class Ranking {
     }
 
     private static JsonObject submission(ResultSet row) throws SQLException {
+        JsonObject item = snapshot(row);
+        item.add("team", Teams.teamSummary(item.getAsJsonObject("team"), 3));
+        JsonArray rewards = item.getAsJsonArray("rewards");
+        JsonArray displayed = new JsonArray();
+        for (int i = 0; i < Math.min(3, rewards.size()); i++) displayed.add(rewards.get(i));
+        item.add("rewards", displayed);
+        return item;
+    }
+
+    private static JsonObject snapshot(ResultSet row) throws SQLException {
         JsonObject item = parse(row.getString("snapshot"));
         item.addProperty("disqualified", row.getInt("disqualified") == 1);
+        JsonArray rewards = item.getAsJsonArray("rewards");
+        for (JsonElement element : rewards) element.getAsJsonObject().remove("nbt");
         return item;
+    }
+
+    JsonObject details(Actor actor, JsonObject input) throws SQLException {
+        String id = Submissions.operationId(input, "submissionId");
+        String access = actor.admin ? "" : " AND ((c.visible = 1 AND c.deleted = 0 AND s.disqualified = 0)"
+                + " OR EXISTS (SELECT 1 FROM submission_members m WHERE m.submission_id = s.id AND m.player_uuid = ?))";
+        String query = "SELECT s.snapshot,s.disqualified FROM submissions s JOIN challenges c ON c.id = s.challenge_id"
+                + " WHERE s.id = ?" + access;
+        Object[] bindings = actor.admin ? new Object[]{id} : new Object[]{id, actor.id.toString()};
+        JsonObject snapshot = sql.first(query, Ranking::snapshot, bindings);
+        require(snapshot != null, "submission_not_found");
+        JsonObject out = result(true, "ok");
+        out.add("result", snapshot);
+        return out;
     }
 
     JsonObject operations(JsonObject input) throws SQLException {
@@ -175,3 +202,4 @@ final class Ranking {
         return result(true, "disqualified");
     }
 }
+

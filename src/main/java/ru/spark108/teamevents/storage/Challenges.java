@@ -9,9 +9,12 @@ import ru.spark108.teamevents.core.ChallengeRules.Period;
 
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static ru.spark108.teamevents.api.Ports.result;
 import static ru.spark108.teamevents.core.Json.*;
@@ -142,11 +145,6 @@ final class Challenges {
         return sql.scalar("SELECT occupied FROM challenge_periods WHERE challenge_id = ? AND period_key = ?", id, period);
     }
 
-    long nextPlace(JsonObject challenge, Period period) throws SQLException {
-        return 1 + sql.scalar("SELECT COALESCE(MAX(place),0) FROM submissions WHERE challenge_id = ? AND period_key = ?",
-                challenge.get("id").getAsString(), period.key);
-    }
-
     void takePlace(String id, Period period) throws SQLException {
         if (sql.update("UPDATE challenge_periods SET occupied = occupied + 1 WHERE challenge_id = ? AND period_key = ?",
                 id, period.key) == 0) {
@@ -169,6 +167,7 @@ final class Challenges {
         for (JsonElement element : actual) {
             JsonObject preview = parse(element.toString());
             preview.remove("command");
+            preview.remove("nbt");
             out.add(preview);
         }
         return out;
@@ -203,21 +202,26 @@ final class Challenges {
         int offset = 0;
         JsonArray out = new JsonArray();
         boolean more = false;
+        Instant now = clock.instant();
         while (!more) {
             List<Object> batch = new ArrayList<>(parameters);
             batch.add(offset);
             List<JsonObject> candidates = sql.select(where.toString(), row -> parse(row.getString(1)), batch.toArray());
+            List<Listed> listed = new ArrayList<>();
             for (JsonObject challenge : candidates) {
                 if (!admin && "DRAFT".equals(challenge.get("status").getAsString())) continue;
                 if (("TEAM".equals(filter) || "INDIVIDUAL".equals(filter))
                         && !filter.equals(challenge.get("type").getAsString())) continue;
-                String id = challenge.get("id").getAsString();
-                Period period = period(challenge);
-                long occupied = occupied(id, period.key);
-                String status = ChallengeRules.status(challenge, period, clock.millis(), occupied);
+                listed.add(new Listed(challenge, ChallengeRules.period(challenge, now, zone)));
+            }
+            loadCurrentProgress(listed, actor.id.toString());
+            for (Listed candidate : listed) {
+                JsonObject challenge = candidate.challenge;
+                Period period = candidate.period;
+                long occupied = candidate.occupied;
+                String status = ChallengeRules.status(challenge, period, now.toEpochMilli(), occupied);
                 if (("SCHEDULED".equals(filter) || "FINISHED".equals(filter)) && !filter.equals(status)) continue;
-                boolean completed = submissions.participantLocked(id, period.key, actor.id.toString());
-                if ("COMPLETED".equals(filter) && !completed) continue;
+                if ("COMPLETED".equals(filter) && !candidate.completed) continue;
                 if ("AVAILABLE".equals(filter) && (!"ACTIVE".equals(status)
                         || submissions.reason(actor, challenge, period, team, status) != null)) continue;
                 if (skip > 0) {
@@ -228,7 +232,7 @@ final class Challenges {
                     more = true;
                     break;
                 }
-                out.add(summary(challenge, period, status, occupied, nextPlace(challenge, period), completed));
+                out.add(summary(challenge, period, status, occupied, occupied + 1, candidate.completed));
             }
             if (candidates.size() < 64) break;
             offset += 64;
@@ -236,6 +240,42 @@ final class Challenges {
         JsonObject response = page.response(out, more);
         response.addProperty("admin", actor.admin);
         return response;
+    }
+
+    private void loadCurrentProgress(List<Listed> listed, String player) throws SQLException {
+        if (listed.isEmpty()) return;
+        Map<String, Listed> byId = new HashMap<>();
+        List<Object> bindings = new ArrayList<>();
+        bindings.add(player);
+        StringBuilder query = new StringBuilder("SELECT p.challenge_id,p.occupied,l.player_uuid FROM challenge_periods p "
+                + "LEFT JOIN participant_locks l ON l.challenge_id = p.challenge_id AND l.period_key = p.period_key "
+                + "AND l.player_uuid = ? WHERE ");
+        for (Listed candidate : listed) {
+            if (!byId.isEmpty()) query.append(" OR ");
+            query.append("(p.challenge_id = ? AND p.period_key = ?)");
+            String id = candidate.challenge.get("id").getAsString();
+            byId.put(id, candidate);
+            bindings.add(id);
+            bindings.add(candidate.period.key);
+        }
+        sql.select(query.toString(), row -> {
+            Listed candidate = byId.get(row.getString(1));
+            candidate.occupied = row.getLong(2);
+            candidate.completed = row.getString(3) != null;
+            return candidate;
+        }, bindings.toArray());
+    }
+
+    private static final class Listed {
+        final JsonObject challenge;
+        final Period period;
+        long occupied;
+        boolean completed;
+
+        Listed(JsonObject challenge, Period period) {
+            this.challenge = challenge;
+            this.period = period;
+        }
     }
 
     JsonObject summary(JsonObject challenge, Period period, String status, long occupied, long next, boolean completed) {
@@ -252,7 +292,11 @@ final class Challenges {
         row.addProperty("completed", completed);
         row.addProperty("nextPlace", next);
         row.addProperty("endsAt", endsAt(challenge, period));
-        row.add("rewards", publicRewards(rewards(challenge, next)));
+        JsonArray preview = publicRewards(rewards(challenge, next));
+        JsonArray selected = new JsonArray();
+        for (int i = 0; i < Math.min(3, preview.size()); i++) selected.add(preview.get(i));
+        row.add("rewards", selected);
+        row.addProperty("rewardCount", preview.size());
         return row;
     }
 
@@ -261,3 +305,5 @@ final class Challenges {
         return end == 0 || period.ends != 0 && period.ends < end ? period.ends : end;
     }
 }
+
+

@@ -38,7 +38,7 @@ final class Submissions {
         JsonObject challenge = challenges.getPublic(actor, id);
         Period period = challenges.period(challenge);
         long occupied = challenges.occupied(id, period.key);
-        long next = challenges.nextPlace(challenge, period);
+        long next = occupied + 1;
         String status = ChallengeRules.status(challenge, period, clock.millis(), occupied);
         JsonObject team = Teams.unavailable(external) ? null : teams.resolve(actor, external, false);
         boolean completed = participantLocked(id, period.key, actor.id.toString());
@@ -47,7 +47,7 @@ final class Submissions {
         out.addProperty("ok", true);
         out.addProperty("code", "ok");
         out.add("challenge", Challenges.publicChallenge(challenge));
-        if (team != null) out.add("team", team);
+        if (team != null) out.add("team", Teams.teamSummary(team, 0));
         out.addProperty("eligible", reason == null);
         out.addProperty("reason", reason == null ? "" : reason);
         return out;
@@ -58,7 +58,7 @@ final class Submissions {
         require(requestId != null, "invalid_request");
         String id = id(input, "id");
         String player = actor.id.toString();
-        Operation existing = sql.first("SELECT id,state,payload,challenge_id FROM submission_operations WHERE player_uuid = ? AND request_id = ?",
+        Operation existing = sql.first("SELECT id,state,payload FROM submission_operations WHERE player_uuid = ? AND request_id = ?",
                 row -> new Operation(row.getString(1), row.getString(2), row.getString(3)), player, requestId.toString());
         if (existing != null) {
             if ("RESET".equals(existing.state)) throw new Rejection("request_aborted");
@@ -84,7 +84,7 @@ final class Submissions {
                 "submission_busy");
 
         teams.remember(actor);
-        long place = challenges.nextPlace(challenge, period);
+        long place = occupied + 1;
         String token = UUID.randomUUID().toString();
         JsonObject out = result(true, "prepared");
         out.addProperty("operation", token);
@@ -189,7 +189,7 @@ final class Submissions {
         String status = ChallengeRules.status(challenge, period, clock.millis(), occupied);
         String rejected = reason(actor, challenge, period, team, status);
         require(rejected == null, rejected);
-        long place = challenges.nextPlace(challenge, period);
+        long place = occupied + 1;
         require(place == preparation.get("place").getAsLong(), "place_changed");
         String player = actor.id.toString();
         JsonArray members = team.getAsJsonArray("members");
@@ -355,6 +355,8 @@ final class Submissions {
         }
     }
 }
+
+
 
 
 

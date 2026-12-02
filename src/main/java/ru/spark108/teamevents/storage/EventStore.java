@@ -1,5 +1,6 @@
 package ru.spark108.teamevents.storage;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import ru.spark108.teamevents.api.Ports.Actor;
 import ru.spark108.teamevents.api.Ports.Store;
@@ -64,6 +65,7 @@ public final class EventStore implements Store {
             case "info":
             case "top":
             case "history":
+            case "history.details":
             case "rewards":
             case "admin.list":
             case "admin.get":
@@ -82,6 +84,15 @@ public final class EventStore implements Store {
     private JsonObject route(Actor actor, String action, JsonObject input, JsonObject external) throws Exception {
         if (action.startsWith("team.")) {
             if (!"team.info".equals(action)) submissions.noPending(null);
+            if ("team.disband".equals(action)) {
+                require(actor.player && actor.participate && external == null, "forbidden");
+                JsonObject team = teams.resolve(actor, null, false);
+                require("STANDALONE".equals(team.get("source").getAsString()), "not_in_team");
+                require(actor.id.toString().equals(team.get("leader").getAsString()), "leader_required");
+                String scope = team.get("id").getAsString() + ":" + team.get("revision").getAsLong();
+                JsonObject nonce = confirmation(actor, action, scope, input);
+                if (nonce != null) return nonce;
+            }
             return teams.execute(actor, action, input, external);
         }
         if (action.startsWith("admin.")) return admin(actor, action, input);
@@ -95,6 +106,8 @@ public final class EventStore implements Store {
                 return ranking.top(actor, input);
             case "history":
                 return ranking.history(actor, input);
+            case "history.details":
+                return ranking.details(actor, input);
             case "rewards":
                 return rewards.list(actor, input);
             case "player.remember":
@@ -146,16 +159,22 @@ public final class EventStore implements Store {
         String subject;
         switch (action) {
             case "admin.save":
-                subject = id(object(input.get("challenge"), "challenge"), "id");
+                JsonObject draft = object(input.get("challenge"), "challenge");
+                subject = id(draft, "id");
+                protectCommandRewards(actor, draft);
                 submissions.noPending(subject);
                 out = challenges.save(input);
                 break;
             case "admin.clone":
                 subject = id(input, "newId");
+                protectCommandRewards(actor, challenges.get(id(input, "id")));
                 out = challenges.cloneChallenge(input);
                 break;
             case "admin.state":
                 subject = id(input, "id");
+                if ("ACTIVE".equals(text(input, "state", "", 16))) {
+                    protectCommandRewards(actor, challenges.get(subject));
+                }
                 submissions.noPending(subject);
                 out = challenges.state(input);
                 break;
@@ -219,6 +238,14 @@ public final class EventStore implements Store {
         }
         audit(actor, action, subject);
         return out;
+    }
+
+    private static void protectCommandRewards(Actor actor, JsonObject challenge) {
+        if (actor.rewards) return;
+        for (JsonElement rule : array(challenge, "rewards")) {
+            JsonObject reward = object(rule, "reward");
+            require(!"COMMAND".equals(text(reward, "type", "ITEM", 16)), "forbidden");
+        }
     }
 
     private static long rewardId(JsonObject input) {
@@ -327,4 +354,6 @@ public final class EventStore implements Store {
         }
     }
 }
+
+
 

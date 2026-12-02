@@ -10,9 +10,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
-import java.util.HashSet;
-import java.util.Set;
-
 import static java.time.DayOfWeek.MONDAY;
 import static ru.spark108.teamevents.core.Json.*;
 
@@ -65,12 +62,14 @@ public final class ChallengeRules {
         require(!"ACTIVE".equals(challenge.get("status").getAsString()) || conditions.size() > 0, "missing_conditions");
         challenge.add("conditions", conditions);
         JsonArray rewards = new JsonArray();
-        Set<String> rules = new HashSet<>();
         JsonArray inputRewards = array(raw, "rewards");
         require(inputRewards.size() <= 32, "invalid_rewards");
         for (JsonElement element : inputRewards) {
             JsonObject reward = reward(object(element, "reward"));
-            require(rules.add(reward.toString()), "duplicate_reward");
+            for (JsonElement stored : rewards) {
+                JsonObject existing = stored.getAsJsonObject();
+                require(!conflictingRewards(existing, reward), "conflicting_reward_range");
+            }
             rewards.add(reward);
         }
         challenge.add("rewards", rewards);
@@ -106,6 +105,17 @@ public final class ChallengeRules {
             output.add(condition);
             require(output.size() <= 32, "invalid_conditions");
         }
+    }
+
+    private static boolean conflictingRewards(JsonObject a, JsonObject b) {
+        long aStart = a.get("first").getAsLong();
+        long bStart = b.get("first").getAsLong();
+        if (aStart == 0 ^ bStart == 0) return false;
+        if (a.get("last").getAsLong() < bStart || b.get("last").getAsLong() < aStart) return false;
+        for (String key : new String[]{"type", "item", "metadata", "nbt", "currency", "command"}) {
+            if (!java.util.Objects.equals(a.get(key), b.get(key))) return false;
+        }
+        return true;
     }
 
     private static JsonObject reward(JsonObject raw) {
@@ -209,3 +219,4 @@ public final class ChallengeRules {
         }
     }
 }
+
