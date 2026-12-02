@@ -23,6 +23,7 @@ teamevents.ui.team_display_name=Команда игрока %s
 teamevents.ui.team_invite_popup=Приглашение в команду
 teamevents.ui.team_invite_from=Игрок %s приглашает вас в свою команду.
 teamevents.ui.team_none=Без команды
+teamevents.ui.team_empty_prompt=Вы еще не состоите в команде, попросите пригласить вас или создайте свою команду.
 teamevents.ui.my_team=Моя команда
 teamevents.ui.team_create=Создать команду
 teamevents.ui.team_member_count=Участников %s

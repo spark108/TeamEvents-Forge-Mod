@@ -444,13 +444,10 @@ final class Dashboard extends EventScreen {
             caption(title, leftContent(), contentTop, inner, INK);
             teamRoster.layout(this, roster, contentTop + lineHeight(), leader ? member -> manageMember(member, localTeam) : null);
         } else {
-            caption(tr("team_none"), leftContent(), contentTop, inner, INK);
+            emptyTeamLayout(flag(data, "localMembership", true));
         }
 
         Map<String, Runnable> actions = new LinkedHashMap<>();
-        if (!hasTeam && flag(data, "localMembership", true)) {
-            actions.put(tr("team_create"), () -> mutate(Route.CREATE_TEAM, new JsonObject()));
-        }
         if (leader && localTeam) {
             actions.put(tr("invite_action"), () -> open(new InvitePlayersScreen(network, this,
                     this::onlineInviteNames, name -> {
@@ -469,6 +466,26 @@ final class Dashboard extends EventScreen {
         if (!leader && localTeam) actions.put(tr("leave"), () ->
                 ask(tr("leave_confirm"), () -> mutate(Route.LEAVE, new JsonObject())));
         drawTeamActions(actions);
+    }
+
+    private void emptyTeamLayout(boolean canCreate) {
+        List<String> lines = wrap(tr(canCreate ? "team_empty_prompt" : "team_none"), inner - 2 * gap());
+        int textBlockHeight = textHeight() + (lines.size() - 1) * lineHeight();
+        int centerY = (contentTop + contentEnd) / 2;
+        int textTop = canCreate ? centerY - buttonHeight() / 2 - 2 * gap() - textBlockHeight
+                : centerY - textBlockHeight / 2;
+        textTop = Math.max(contentTop, textTop);
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            int width = textWidth(line);
+            caption(line, leftContent() + (inner - width) / 2, textTop + i * lineHeight(), width, INK);
+        }
+        if (canCreate) {
+            String label = tr("team_create");
+            int width = Math.min(inner, Math.max(150, textWidth(label) + 2 * gap()));
+            button(label, leftContent() + (inner - width) / 2, textTop + textBlockHeight + 2 * gap(), width,
+                    () -> mutate(Route.CREATE_TEAM, new JsonObject()));
+        }
     }
 
     private boolean teamLeader(JsonObject team) {

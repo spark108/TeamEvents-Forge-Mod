@@ -23,6 +23,7 @@ teamevents.ui.team_display_name=%s's team
 teamevents.ui.team_invite_popup=Team invitation
 teamevents.ui.team_invite_from=%s invited you to their team.
 teamevents.ui.team_none=No team
+teamevents.ui.team_empty_prompt=You're not on a team yet. Ask someone to invite you or create your own team.
 teamevents.ui.my_team=My team
 teamevents.ui.team_create=Create a team
 teamevents.ui.team_member_count=%s members
